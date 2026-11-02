@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" width="480" height="360">
+  <!-- XGAME artwork: Bottle Flip. A bottle spinning toward a landing spot on the table. -->
+  <defs>
+    <radialGradient id="bg" cx="0.55" cy="0.35" r="0.8">
+      <stop offset="0" stop-color="#1f2c63"/>
+      <stop offset="0.55" stop-color="#111936"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a3e635" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#a3e635" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c3655"/>
+      <stop offset="1" stop-color="#1c2440"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#151c33"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </linearGradient>
+    <linearGradient id="plastic" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#eaf0ff" stop-opacity="0.6"/>
+      <stop offset="0.3" stop-color="#eaf0ff" stop-opacity="0.2"/>
+      <stop offset="0.75" stop-color="#eaf0ff" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#eaf0ff" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c7d4ff" stop-opacity="0.95"/>
+      <stop offset="0.5" stop-color="#8ea2f0" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#5d74d6" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1c2440"/>
+      <stop offset="0.45" stop-color="#2b3a70"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#84cc16"/>
+      <stop offset="0.45" stop-color="#d9f99d"/>
+      <stop offset="1" stop-color="#6b9a1c"/>
+    </linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="glowf" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+
+    <!-- the bottle, upright, centred on its middle (52 × 164) -->
+    <g id="bottle">
+      <path d="M-10-74H10V-62C10-55 26-48 26-34V64C26 72 20 78 12 78H-12C-20 78-26 72-26 64V-34C-26-48-10-55-10-62Z" fill="url(#plastic)" stroke="#eaf0ff" stroke-opacity="0.8" stroke-width="2"/>
+      <path d="M-24 30C-12 24 10 36 24 28V64C24 71 19 76 12 76H-12C-19 76-24 71-24 64Z" fill="url(#water)"/>
+      <path d="M-24 30C-12 24 10 36 24 28" fill="none" stroke="#ffffff" stroke-opacity="0.9" stroke-width="1.6"/>
+      <circle cx="-8" cy="48" r="2.2" fill="#ffffff" opacity="0.7"/>
+      <circle cx="6" cy="60" r="1.6" fill="#ffffff" opacity="0.6"/>
+      <rect x="-26" y="-24" width="52" height="38" fill="url(#label)"/>
+      <path d="M-26-24H26M-26 14H26" stroke="#a3e635" stroke-width="2.5"/>
+      <path d="M-26 40H26M-26 54H26" stroke="#eaf0ff" stroke-opacity="0.22" stroke-width="1.5"/>
+      <path d="M-17-34V-28M-17 20V62" stroke="#ffffff" stroke-opacity="0.65" stroke-width="3" stroke-linecap="round"/>
+      <rect x="-12" y="-87" width="24" height="16" rx="3.5" fill="url(#cap)"/>
+      <path d="M-7-84V-74M-2-84V-74M3-84V-74M8-84V-74" stroke="#3f6212" stroke-opacity="0.55" stroke-width="1.5"/>
+    </g>
+  </defs>
+
+  <rect width="480" height="360" fill="url(#bg)"/>
+  <ellipse cx="262" cy="148" rx="210" ry="150" fill="url(#glow)"/>
+
+  <!-- sparkles -->
+  <g fill="#eaf0ff">
+    <path d="M60 60l2.5 7.5 7.5 2.5-7.5 2.5-2.5 7.5-2.5-7.5-7.5-2.5 7.5-2.5z" opacity="0.7"/>
+    <path d="M420 66l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" opacity="0.6"/>
+    <circle cx="150" cy="34" r="1.5" opacity="0.6"/>
+    <circle cx="350" cy="24" r="1.2" opacity="0.5"/>
+    <circle cx="452" cy="176" r="1.2" opacity="0.5"/>
+    <circle cx="30" cy="150" r="1.2" opacity="0.4"/>
+  </g>
+  <g fill="#a3e635">
+    <path d="M104 118l12 4-9 8z" opacity="0.5"/>
+    <path d="M418 126l10 6-10 4z" opacity="0.45"/>
+  </g>
+
+  <!-- table -->
+  <path d="M28 266H452L478 300H2Z" fill="url(#top)"/>
+  <path d="M2 300H478V326H2Z" fill="url(#front)"/>
+  <path d="M28 266H452" stroke="#eaf0ff" stroke-opacity="0.3" stroke-width="2"/>
+  <path d="M2 300H478" stroke="#a3e635" stroke-opacity="0.5" stroke-width="2"/>
+  <path d="M2 326H478V360H2Z" fill="#070b17"/>
+
+  <!-- landing spot -->
+  <ellipse cx="350" cy="284" rx="58" ry="11" fill="#a3e635" opacity="0.3" filter="url(#glowf)"/>
+  <ellipse cx="350" cy="284" rx="44" ry="8" fill="none" stroke="#a3e635" stroke-width="2"/>
+  <ellipse cx="350" cy="284" rx="22" ry="4" fill="none" stroke="#a3e635" stroke-opacity="0.6" stroke-width="2"/>
+
+  <!-- where it left the hand -->
+  <use href="#bottle" transform="translate(112 214) rotate(-10) scale(0.66)" opacity="0.16"/>
+
+  <!-- flight path -->
+  <path d="M124 150C150 70 250 40 312 80C352 106 362 180 352 252" fill="none" stroke="#eaf0ff" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"/>
+  <path d="M352 256 343 241 361 242Z" fill="#a3e635"/>
+
+  <!-- spin arcs -->
+  <path d="M196 104A86 86 0 0 1 300 66" fill="none" stroke="#a3e635" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M302 66 285 55 288 76Z" fill="#a3e635"/>
+  <path d="M328 196A86 86 0 0 1 224 234" fill="none" stroke="#a3e635" stroke-width="4.5" stroke-linecap="round" opacity="0.5"/>
+  <path d="M222 234 239 245 236 224Z" fill="#a3e635" opacity="0.5"/>
+
+  <!-- the bottle -->
+  <ellipse cx="262" cy="150" rx="70" ry="86" fill="#a3e635" opacity="0.12" filter="url(#soft)"/>
+  <use href="#bottle" transform="translate(262 150) rotate(38)"/>
+  <!-- XGAME mark on its label, kept upright so it reads as an X -->
+  <g transform="translate(254 135) scale(0.23)">
+    <rect x="-6.5" y="32.5" width="113" height="35" rx="7.5" transform="rotate(-45 50 50)" fill="#eaf0ff"/>
+    <rect x="50" y="32.5" width="56.5" height="35" rx="7.5" transform="rotate(-45 50 50)" fill="#a3e635"/>
+    <rect x="-6.5" y="32.5" width="113" height="35" rx="7.5" transform="rotate(45 50 50)" fill="#eaf0ff"/>
+    <circle cx="50" cy="50" r="8" fill="#c3cde0"/>
+  </g>
+</svg>

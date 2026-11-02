@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Base rules copied from the Stitch export. Stitch puts them in a native CSS layer, so Tailwind's
+   preflight wins wherever they overlap; :where() gives them that same low priority here. */
+@layer base {
+  :where(html, body) {
+    width: 100vw;
+    margin: 0;
+    padding: 0;
+    background-color: #0b1020;
+    color: #eaf0ff;
+    font-family: var(--font-jakarta), sans-serif;
+  }
+
+  :where(body) {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :where(main > :first-child) {
+    margin-top: 0 !important;
+  }
+
+  :where(main > :last-child) {
+    margin-bottom: 0 !important;
+  }
+
+  ::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer components {
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Aviator: propeller blur squashing as it spins. */
+  .aviator-propeller {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: aviator-propeller 0.12s linear infinite;
+  }
+
+  /* Red or Black: 3D card flip. */
+  .card-3d {
+    perspective: 1200px;
+  }
+
+  .card-3d-inner {
+    position: relative;
+    transform-style: preserve-3d;
+    transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .card-3d-face {
+    position: absolute;
+    inset: 0;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+
+  /* The rules Google Fonts ships with the icon font. */
+  .material-symbols-outlined {
+    font-family: var(--font-material-symbols);
+    font-weight: normal;
+    font-style: normal;
+    font-size: 24px;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    display: inline-block;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    font-feature-settings: 'liga';
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@keyframes aviator-propeller {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.15);
+  }
+}
+
+@keyframes deal {
+  from {
+    transform: translateY(-120px) rotate(-20deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}

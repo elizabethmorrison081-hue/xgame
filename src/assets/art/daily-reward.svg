@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- XGAME artwork: daily check-in reward. A gift box bursting open with coins. -->
+  <defs>
+    <radialGradient id="bg" cx="0.5" cy="0.42" r="0.7">
+      <stop offset="0" stop-color="#26357a"/>
+      <stop offset="0.6" stop-color="#121a38"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </radialGradient>
+    <radialGradient id="burst" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#d9f99d" stop-opacity="0.9"/>
+      <stop offset="0.35" stop-color="#a3e635" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#a3e635" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#e3e9f7"/>
+      <stop offset="1" stop-color="#b3bfd9"/>
+    </linearGradient>
+    <linearGradient id="boxShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1020" stop-opacity="0.28"/>
+      <stop offset="0.35" stop-color="#0b1020" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cdd6ea"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#84cc16"/>
+      <stop offset="0.5" stop-color="#bef264"/>
+      <stop offset="1" stop-color="#6b9a1c"/>
+    </linearGradient>
+    <linearGradient id="coin" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ecfccb"/>
+      <stop offset="0.45" stop-color="#a3e635"/>
+      <stop offset="1" stop-color="#65a30d"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5"/>
+      <feOffset dy="6"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.5"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <g id="coinShape">
+      <ellipse cx="0" cy="3" rx="17" ry="17" fill="#4d7c0f"/>
+      <circle r="17" fill="url(#coin)"/>
+      <circle r="12.5" fill="none" stroke="#ecfccb" stroke-opacity="0.7" stroke-width="1.5"/>
+      <!-- cedi sign -->
+      <path d="M5.6-5.4A7.6 7.6 0 1 0 5.6 5.4M0-10.5V10.5" fill="none" stroke="#3f6212" stroke-width="3.2" stroke-linecap="round"/>
+    </g>
+  </defs>
+
+  <rect width="240" height="240" fill="url(#bg)"/>
+
+  <!-- light bursting out of the box -->
+  <g opacity="0.85">
+    <path d="M120 118 62 18H96Z" fill="#a3e635" opacity="0.22"/>
+    <path d="M120 118 112 4H136Z" fill="#eaf0ff" opacity="0.18"/>
+    <path d="M120 118 156 10 186 28Z" fill="#a3e635" opacity="0.2"/>
+    <path d="M120 118 30 58 40 82Z" fill="#eaf0ff" opacity="0.12"/>
+    <path d="M120 118 206 64 212 90Z" fill="#a3e635" opacity="0.14"/>
+  </g>
+  <circle cx="120" cy="112" r="64" fill="url(#burst)"/>
+
+  <!-- coins -->
+  <use href="#coinShape" transform="translate(50 60) rotate(-18) scale(0.95)"/>
+  <use href="#coinShape" transform="translate(174 62) rotate(14) scale(0.8)"/>
+  <use href="#coinShape" transform="translate(126 40) rotate(4) scale(1.05)"/>
+  <use href="#coinShape" transform="translate(196 116) rotate(24) scale(0.6)" opacity="0.85"/>
+
+  <!-- box -->
+  <g filter="url(#shadow)">
+    <rect x="58" y="124" width="124" height="92" rx="10" fill="url(#box)"/>
+    <rect x="58" y="124" width="124" height="92" rx="10" fill="url(#boxShade)"/>
+    <rect x="109" y="124" width="22" height="92" fill="url(#ribbon)"/>
+  </g>
+
+  <!-- lid, lifted -->
+  <g transform="rotate(-9 52 120)" filter="url(#shadow)">
+    <rect x="48" y="92" width="144" height="30" rx="8" fill="url(#lid)"/>
+    <rect x="109" y="92" width="22" height="30" fill="url(#ribbon)"/>
+    <!-- bow -->
+    <path d="M114 92 98 112 106 114 112 104 116 116 122 112Z" fill="#65a30d"/>
+    <path d="M126 92 142 112 134 114 128 104 124 116 118 112Z" fill="#65a30d"/>
+    <path d="M120 92C104 62 72 58 74 76C76 92 102 96 120 92Z" fill="url(#ribbon)"/>
+    <path d="M120 92C136 62 168 58 166 76C164 92 138 96 120 92Z" fill="url(#ribbon)"/>
+    <path d="M120 92C108 74 88 70 86 78C86 86 104 90 120 92Z" fill="#4d7c0f" opacity="0.55"/>
+    <path d="M120 92C132 74 152 70 154 78C154 86 136 90 120 92Z" fill="#4d7c0f" opacity="0.55"/>
+    <path d="M80 70C86 64 96 64 104 70" fill="none" stroke="#ecfccb" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+    <rect x="111" y="83" width="18" height="17" rx="5" fill="#84cc16"/>
+    <rect x="114" y="85" width="7" height="4" rx="2" fill="#ecfccb" opacity="0.7"/>
+  </g>
+
+  <!-- sparkles -->
+  <g fill="#eaf0ff">
+    <path d="M34 120l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/>
+    <path d="M206 160l2.5 7.5 7.5 2.5-7.5 2.5-2.5 7.5-2.5-7.5-7.5-2.5 7.5-2.5z" opacity="0.8"/>
+    <path d="M214 30l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" opacity="0.7"/>
+    <circle cx="28" cy="34" r="2" opacity="0.6"/>
+    <circle cx="44" cy="196" r="1.6" opacity="0.5"/>
+  </g>
+</svg>

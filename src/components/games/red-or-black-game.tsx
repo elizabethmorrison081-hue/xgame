@@ -1,0 +1,312 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { useApp } from '@/components/app/app-provider';
+import { Icon } from '@/components/icon';
+import { rpc } from '@/lib/api';
+import { friendlyMessage } from '@/lib/errors';
+import { formatMoney, num } from '@/lib/money';
+import { CardBack, PlayingCard, cardFromCode, isRed, type Card } from './playing-card';
+import { StakeInput } from './stake-input';
+
+type Color = 'red' | 'black';
+type Phase = 'ready' | 'dealing' | 'revealing' | 'result';
+type Outcome = { won: boolean; amount: number; pick: Color };
+type Stats = { played: number; won: number; streak: number };
+
+type PlayResult = {
+  card: string;
+  color: Color;
+  won: boolean;
+  stake: number;
+  payout: number;
+  balance: number;
+  deck_left: number;
+  stats: Stats;
+};
+
+const PAYOUT = 2;
+const DEAL_MS = 350;
+const FLIP_MS = 750;
+
+const colorOf = (card: Card): Color => (isRed(card.suit) ? 'red' : 'black');
+
+export function RedOrBlackGame() {
+  const { profile, balance, setBalance, settings } = useApp();
+  const limits = settings.gameLimits.red_or_black;
+
+  const [stake, setStake] = useState(10);
+  const [phase, setPhase] = useState<Phase>('ready');
+  const [current, setCurrent] = useState<Card | null>(null);
+  const [faceUp, setFaceUp] = useState(false);
+  const [fan, setFan] = useState<Card[]>([]);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [colors, setColors] = useState<Color[]>([]);
+  const [deckLeft, setDeckLeft] = useState(52);
+  const [stats, setStats] = useState<Stats>({ played: 0, won: 0, streak: 0 });
+  const [error, setError] = useState('');
+  const [round, setRound] = useState(0);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => pending.forEach(clearTimeout);
+  }, []);
+
+  // The player's deck, recent colours and stats, kept on the server.
+  useEffect(() => {
+    if (!profile) return;
+    let alive = true;
+    rpc<{ deck_left: number; recent: string[]; stats: Stats }>('rb_state').then(
+      (state) => {
+        if (!alive) return;
+        setDeckLeft(state.deck_left);
+        setStats(state.stats);
+        setColors(
+          state.recent
+            .map(cardFromCode)
+            .filter((c): c is Card => c !== null)
+            .map(colorOf),
+        );
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [profile]);
+
+  const later = (ms: number, fn: () => void) => timers.current.push(setTimeout(fn, ms));
+
+  async function predict(pick: Color) {
+    if (phase === 'dealing' || phase === 'revealing') return;
+    if (balance !== null && stake > balance) {
+      setError(friendlyMessage('insufficient_funds'));
+      return;
+    }
+    setError('');
+    setOutcome(null);
+
+    // Last round's card slides into the fan and a face-down card is dealt while the server draws.
+    if (current) setFan((f) => [current, ...f].slice(0, 3));
+    setCurrent(null);
+    setFaceUp(false);
+    setRound((r) => r + 1);
+    setPhase('dealing');
+    const dealtAt = performance.now();
+
+    let result: PlayResult;
+    try {
+      result = await rpc<PlayResult>('rb_play', { p_stake: stake, p_pick: pick });
+    } catch (err) {
+      setError(friendlyMessage(err));
+      setPhase('ready');
+      return;
+    }
+    const card = cardFromCode(result.card);
+    if (!card) {
+      setError(friendlyMessage('server_error'));
+      setPhase('ready');
+      return;
+    }
+
+    setCurrent(card);
+    const wait = Math.max(0, DEAL_MS - (performance.now() - dealtAt));
+    later(wait, () => {
+      setFaceUp(true);
+      setPhase('revealing');
+    });
+    later(wait + FLIP_MS, () => {
+      const won = result.won;
+      setBalance(num(result.balance));
+      setOutcome({ won, amount: won ? num(result.payout) - num(result.stake) : num(result.stake), pick });
+      setColors((c) => [colorOf(card), ...c].slice(0, 16));
+      setStats(result.stats);
+      setDeckLeft(result.deck_left);
+      setPhase('result');
+    });
+  }
+
+  const busy = phase === 'dealing' || phase === 'revealing';
+  // Oldest card on the left, the card in play on top at the right (as in a hand fan).
+  const hand: (Card | null)[] = [...[...fan].reverse(), current];
+  const mid = (hand.length - 1) / 2;
+
+  return (
+    <div className="flex flex-col w-full px-space-md py-space-md gap-space-md pb-12">
+      {/* Balance + stats */}
+      <div className="flex items-center justify-between rounded-lg bg-surface-container-high px-space-md py-space-sm shadow-md">
+        <div className="flex flex-col">
+          <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Balance</span>
+          <span className="font-headline-md text-headline-md text-on-surface font-extrabold tabular-nums">
+            {balance === null ? '—' : formatMoney(balance)} <span className="font-label-md text-label-md text-primary">GHS</span>
+          </span>
+        </div>
+        <div className="flex items-center gap-space-md text-center">
+          <Stat label="Played" value={stats.played} />
+          <Stat label="Won" value={stats.won} tone="text-primary" />
+          <Stat label="Streak" value={stats.streak} tone="text-tertiary" />
+        </div>
+      </div>
+
+      {/* Card table */}
+      <section className="relative rounded-2xl overflow-hidden shadow-xl bg-midnight ring-1 ring-primary/25">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 45%, rgba(163,230,53,0.14) 0%, rgba(163,230,53,0) 45%), radial-gradient(ellipse at 50% 40%, #1f2c63 0%, #0b1020 72%), repeating-linear-gradient(0deg, rgba(234,240,255,0.02) 0 1px, transparent 1px 3px)',
+          }}
+        />
+
+        <div className="relative flex items-center justify-between px-space-md pt-space-md">
+          <div className="flex items-center gap-2">
+            <div className="relative w-8 h-11">
+              <CardBack className="absolute inset-0 w-full h-full translate-x-1 -translate-y-1 opacity-60" />
+              <CardBack className="absolute inset-0 w-full h-full" />
+            </div>
+            <div className="flex flex-col">
+              <span className="font-label-sm text-label-sm text-white/50 uppercase tracking-wider">Deck</span>
+              <span className="font-label-md text-label-md text-white font-bold">{deckLeft} cards left</span>
+            </div>
+          </div>
+          <div className="flex flex-wrap justify-end gap-1 max-w-[50%]" aria-label="Last colours drawn">
+            {colors.map((c, i) => (
+              <span
+                key={`${colors.length - i}-${c}`}
+                className={`w-3 h-3 rounded-full ${c === 'red' ? 'bg-[#e3191f]' : 'bg-[#f2f2f2]/15 ring-1 ring-white/40'}`}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="relative h-[270px]">
+          {hand.map((card, i) => {
+            const isCurrent = i === hand.length - 1;
+            const offset = (i - mid) * 36;
+            const angle = (i - mid) * 12;
+            return (
+              <div
+                key={isCurrent ? `current-${round}` : `fan-${fan.length - i}-${card?.rank}${card?.suit}`}
+                className="absolute left-1/2 bottom-6 w-[128px] transition-transform duration-300"
+                style={{
+                  transform: `translateX(-50%) translateX(${offset}px) rotate(${angle}deg)`,
+                  transformOrigin: '50% 115%',
+                  zIndex: i,
+                }}
+              >
+                {isCurrent ? (
+                  <div className={`card-3d w-full${phase === 'dealing' ? ' animate-[deal_0.35s_ease-out]' : ''}`}>
+                    <div
+                      className="card-3d-inner w-full aspect-[5/7]"
+                      style={{ transform: faceUp && card ? 'rotateY(0deg)' : 'rotateY(180deg)' }}
+                    >
+                      <div className="card-3d-face drop-shadow-[0_10px_20px_rgba(0,0,0,0.7)]">
+                        {card && <PlayingCard card={card} className="w-full h-full" />}
+                      </div>
+                      <div className="card-3d-face drop-shadow-[0_10px_20px_rgba(0,0,0,0.7)]" style={{ transform: 'rotateY(180deg)' }}>
+                        <CardBack className="w-full h-full" />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  card && <PlayingCard card={card} className="w-full h-auto drop-shadow-[0_8px_16px_rgba(0,0,0,0.7)]" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Result banner */}
+        <div className="relative px-space-md pb-space-md">
+          <div
+            role="status"
+            aria-live="polite"
+            className={`rounded-full py-2 px-space-md text-center font-label-lg text-label-lg font-bold transition-colors ${
+              outcome ? (outcome.won ? 'bg-primary/20 text-primary' : 'bg-error-container/40 text-error') : 'bg-white/5 text-white/70'
+            }`}
+          >
+            {busy
+              ? 'Revealing the card…'
+              : outcome
+                ? outcome.won
+                  ? `${outcome.pick === 'red' ? 'Red' : 'Black'} it is! You won +${formatMoney(outcome.amount)} GHS`
+                  : `It was ${outcome.pick === 'red' ? 'black' : 'red'}. You lost ${formatMoney(outcome.amount)} GHS`
+                : 'Predict the colour of the next card'}
+          </div>
+        </div>
+      </section>
+
+      {/* Controls */}
+      <section className="rounded-2xl bg-surface-container p-space-md flex flex-col gap-space-md shadow-lg">
+        <div className="flex items-center gap-space-md">
+          <StakeInput value={stake} onChange={setStake} quick={[5, 10, 20, 50]} min={limits.min} max={limits.max} disabled={busy} />
+          <div className="flex-1 flex flex-col gap-1">
+            <div className="flex items-center justify-between font-label-md text-label-md">
+              <span className="text-on-surface-variant">Stake</span>
+              <span className="text-on-surface font-bold tabular-nums">{formatMoney(stake)} GHS</span>
+            </div>
+            <div className="flex items-center justify-between font-label-md text-label-md">
+              <span className="text-on-surface-variant">Pays</span>
+              <span className="text-primary font-bold">{PAYOUT}x</span>
+            </div>
+            <div className="flex items-center justify-between font-label-md text-label-md">
+              <span className="text-on-surface-variant">Possible win</span>
+              <span className="text-primary font-bold tabular-nums">{formatMoney(stake * PAYOUT)} GHS</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-space-sm">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void predict('red')}
+            className="h-16 rounded-2xl bg-[#c8102e] text-white flex flex-col items-center justify-center shadow-[0_6px_20px_rgba(200,16,46,0.4)] active:scale-95 transition-all disabled:opacity-50"
+          >
+            <span className="text-[18px] leading-none tracking-widest">♥ ♦</span>
+            <span className="font-label-lg text-[16px] font-extrabold tracking-wider mt-1">RED</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void predict('black')}
+            className="h-16 rounded-2xl bg-midnight border border-ice/30 text-ice flex flex-col items-center justify-center shadow-[0_6px_20px_rgba(0,0,0,0.5)] active:scale-95 transition-all disabled:opacity-50"
+          >
+            <span className="text-[18px] leading-none tracking-widest">♠ ♣</span>
+            <span className="font-label-lg text-[16px] font-extrabold tracking-wider mt-1">BLACK</span>
+          </button>
+        </div>
+
+        {error && <p className="font-body-sm text-body-sm text-error text-center">{error}</p>}
+      </section>
+
+      {/* How to play */}
+      <section className="rounded-lg bg-surface-container-low p-space-md flex flex-col gap-space-xs shadow-inner">
+        <div className="flex items-center gap-1.5 text-secondary">
+          <Icon name="info" className="text-[18px]" />
+          <h3 className="font-label-lg text-label-lg font-bold">How to play</h3>
+        </div>
+        <ol className="list-decimal pl-5 font-body-sm text-body-sm text-on-surface-variant space-y-1">
+          <li>Set your stake.</li>
+          <li>Predict the colour of the next card: red (hearts, diamonds) or black (spades, clubs).</li>
+          <li>The card is turned over. Guess right and you win double your stake; guess wrong and you lose it.</li>
+        </ol>
+        <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
+          Your cards come from your own shuffled 52-card deck, kept and drawn on our server, and reshuffled when it runs
+          out.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function Stat({ label, value, tone = 'text-on-surface' }: { label: string; value: number; tone?: string }) {
+  return (
+    <div className="flex flex-col">
+      <span className={`font-label-lg text-label-lg font-extrabold ${tone}`}>{value}</span>
+      <span className="font-label-sm text-label-sm text-on-surface-variant">{label}</span>
+    </div>
+  );
+}

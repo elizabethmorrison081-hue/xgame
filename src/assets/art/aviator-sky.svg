@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 206" width="360" height="206" preserveAspectRatio="none">
+  <!-- XGAME Aviator scene background: Midnight sky, faint rays from the take-off corner. -->
+  <defs>
+    <radialGradient id="sky" cx="0.45" cy="0.6" r="0.8">
+      <stop offset="0" stop-color="#1f2c63"/>
+      <stop offset="0.55" stop-color="#121a38"/>
+      <stop offset="1" stop-color="#070b17"/>
+    </radialGradient>
+    <radialGradient id="lime" cx="0" cy="1" r="0.9">
+      <stop offset="0" stop-color="#a3e635" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#a3e635" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.9" fill="#eaf0ff" fill-opacity="0.12"/>
+    </pattern>
+  </defs>
+  <rect width="360" height="206" fill="url(#sky)"/>
+  <path d="M0 206L520.0 206.0L518.4 165.2ZM0 206L513.6 124.7L505.6 84.6ZM0 206L494.5 45.3L480.4 7.0ZM0 206L463.3 -30.1L443.4 -65.7ZM0 206L420.7 -99.6L395.4 -131.7ZM0 206L367.7 -161.7L337.7 -189.4ZM0 206L305.6 -214.7L271.7 -237.4ZM0 206L236.1 -257.3L199.0 -274.4ZM0 206L160.7 -288.5L121.4 -299.6ZM0 206L81.3 -307.6L40.8 -312.4Z" fill="#eaf0ff" fill-opacity="0.035"/>
+  <rect width="360" height="206" fill="url(#dots)"/>
+  <rect width="360" height="206" fill="url(#lime)"/>
+</svg>

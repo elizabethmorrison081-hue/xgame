@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_tab" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#0f131d;color:#dfe2f1;font-family:'Plus Jakarta Sans',sans-serif;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"on-error-container":"#ffdad6","on-tertiary":"#5f1600","surface-variant":"#313540","surface-dim":"#0f131d","on-tertiary-container":"#7a1e00","inverse-on-surface":"#2c303b","inverse-primary":"#006e2e","surface-bright":"#353944","on-surface":"#dfe2f1","primary-fixed":"#67ff8c","tertiary":"#ffb5a1","tertiary-fixed-dim":"#ffb59f","on-surface-variant":"#bbcbb9","background":"#0f131d","surface-container-lowest":"#0a0e18","surface-container-highest":"#313540","primary-container":"#00c659","on-tertiary-fixed":"#3b0a00","on-secondary-container":"#f9f7ff","inverse-surface":"#dfe2f1","error-container":"#93000a","surface":"#0f131d","on-background":"#dfe2f1","outline-variant":"#3c4a3c","surface-container-high":"#262a35","on-tertiary-fixed-variant":"#862200","surface-container":"#1c1f2a","surface-container-low":"#171b26","secondary":"#b3c5ff","on-primary":"#003914","secondary-container":"#0266ff","primary":"#3fe372","on-secondary":"#002b75","secondary-fixed-dim":"#b3c5ff","on-primary-fixed-variant":"#005321","on-secondary-fixed":"#001849","on-primary-fixed":"#002109","on-secondary-fixed-variant":"#003fa4","on-primary-container":"#004b1d","tertiary-fixed":"#ffdbd1","error":"#ffb4ab","surface-tint":"#3ee271","tertiary-container":"#ff8c6a","primary-fixed-dim":"#3ee271","secondary-fixed":"#dae1ff","on-error":"#690005","outline":"#869584"},borderRadius:{DEFAULT:"1rem",lg:"2rem",xl:"3rem",full:"9999px"},spacing:{"space-xs":"0.25rem","margin-desktop":"2rem","space-sm":"0.5rem","gutter-desktop":"1rem",gutter:"0.75rem","space-lg":"1rem",margin:"1rem","space-xl":"1.5rem","space-md":"0.75rem"},fontFamily:{"label-lg":["Plus Jakarta Sans"],"body-sm":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"headline-md":["Plus Jakarta Sans"],"label-sm":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"label-md":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"]},fontSize:{"label-lg":["14px",{lineHeight:"18px",letterSpacing:"0.01em",fontWeight:"700"}],"body-sm":["12px",{lineHeight:"16px",fontWeight:"400"}],"body-lg":["16px",{lineHeight:"24px",fontWeight:"500"}],"headline-xl":["36px",{lineHeight:"44px",letterSpacing:"-0.02em",fontWeight:"800"}],"headline-md":["18px",{lineHeight:"24px",fontWeight:"700"}],"label-sm":["10px",{lineHeight:"12px",letterSpacing:"0.04em",fontWeight:"700"}],"headline-lg":["24px",{lineHeight:"32px",letterSpacing:"-0.01em",fontWeight:"700"}],"label-md":["12px",{lineHeight:"16px",fontWeight:"600"}],"body-md":["14px",{lineHeight:"20px",fontWeight:"400"}]}}}};</script><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface font-body-md text-on-surface flex flex-col min-h-screen selection:bg-primary selection:text-on-primary"><header class="fixed top-0 inset-x-0 z-50 bg-surface-container-lowest/90 backdrop-blur-xl pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.5)]"><div class="h-16 px-space-md flex items-center justify-between gap-space-xs"><div class="flex items-center gap-space-xs"><img alt="Apex Brand Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1VSDMXMDLiqN4Pd354AhwejrYxkuXbdiUNPENJTn2tBKcjPGPLz_ZFozFy-BbSNnC1rVQJdzZOlavrzMCoXbFPykpGZwSQx23KE6G313necvq945GSu25Xxc6nLg8_5NDei58dnVgXOf-eLkSO6CGGu0563nviaDrRdl0vFqNnY56gXUY2aTgmuDdgnVf_FrRpB7qJHByjOrOV3jn2AcgKBac4hU0TFBPz4uew0xqYI"/><div class="flex flex-col"><span class="font-label-lg text-label-lg tracking-tight text-on-surface leading-tight">Apex</span><span class="font-label-sm text-label-sm uppercase tracking-wider text-primary font-bold leading-none">Free Money</span></div></div><div class="flex items-center gap-space-xs"><div class="flex flex-col items-end px-space-sm py-1 rounded bg-surface-container-low shadow-inner"><div class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span><span class="font-label-md text-label-md text-on-surface font-bold">$1,250.00</span></div><span class="font-label-sm text-label-sm text-on-surface-variant font-medium">18,250 GHS</span></div><button class="h-9 px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold flex items-center justify-center gap-1 shadow-[0_4px_16px_rgba(63,227,114,0.35)] active:scale-95 transition-all"><span class="material-symbols-outlined text-[16px]">add_circle</span><span>Deposit</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(63,227,114,0.3)]"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="flex flex-col relative w-full pt-16 pb-24 bg-surface min-h-screen"><div class="flex flex-col w-full px-space-md space-y-space-md">
+<div class="relative overflow-hidden rounded-lg bg-surface-container-high p-space-lg shadow-xl">
+<div class="absolute -right-10 -top-10 w-44 h-44 rounded-full bg-primary/10 blur-2xl pointer-events-none"></div>
+<div class="absolute right-0 bottom-0 w-32 h-32 rounded-full bg-secondary-container/15 blur-xl pointer-events-none"></div>
+<div class="relative z-10 flex flex-col space-y-space-xs">
+<div class="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-full bg-surface-container-lowest text-primary shadow-sm">
+<span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
+<span class="font-label-sm text-label-sm uppercase tracking-wider">Instant Cash Drops</span>
+</div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface font-extrabold tracking-tight">
+        Invite 10 Real People, Get <span class="text-primary">$5.00</span>
+</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">
+        Equivalent to <strong class="text-tertiary font-bold">75 GHS</strong> instant balance. Direct payout directly to your apex wallet.
+      </p>
+<div class="pt-space-xs flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[16px] text-primary" style="font-variation-settings: 'FILL' 1;">bolt</span>
+<span>Auto-credited within 60 seconds of 10th verified signup.</span>
+</div>
+</div>
+</div>
+<div class="rounded-lg bg-surface-container p-space-lg space-y-space-md shadow-lg">
+<div class="flex items-center justify-between">
+<div>
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">Campaign Milestone</span>
+<h2 class="font-headline-md text-headline-md text-on-surface">6 of 10 Friends Verified</h2>
+</div>
+<div class="relative w-14 h-14 flex items-center justify-center shrink-0">
+<svg class="w-full h-full transform -rotate-90" viewbox="0 0 48 48">
+<circle class="text-surface-container-highest" cx="24" cy="24" fill="none" r="20" stroke="currentColor" stroke-width="4.5"></circle>
+<circle class="text-primary" cx="24" cy="24" fill="none" r="20" stroke="currentColor" stroke-dasharray="125.66" stroke-dashoffset="50.26" stroke-linecap="round" stroke-width="4.5"></circle>
+</svg>
+<span class="absolute font-label-md text-label-md font-bold text-on-surface">60%</span>
+</div>
+</div>
+<div class="space-y-1.5">
+<div class="w-full h-2.5 rounded-full bg-surface-container-highest overflow-hidden p-0.5">
+<div class="h-full rounded-full bg-primary transition-all duration-700 ease-out shadow-[0_0_12px_rgba(63,227,114,0.6)]" style="width: 60%"></div>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-on-surface-variant">
+<span class="flex items-center gap-1 text-on-surface font-semibold">
+<span class="material-symbols-outlined text-[14px] text-primary">group_add</span>
+          Invite 4 more active friends to unlock
+        </span>
+<span class="text-primary font-bold">4 Left</span>
+</div>
+</div>
+<button class="w-full h-12 rounded-full bg-surface-container-highest text-on-surface-variant font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 cursor-not-allowed opacity-75 transition-all" disabled="" id="claimRewardBtn">
+<span class="material-symbols-outlined text-[20px]">lock</span>
+<span>Claim $5.00 (75 GHS) - 60% Done</span>
+</button>
+</div>
+<div class="rounded-lg bg-surface-container p-space-lg space-y-space-md shadow-lg">
+<div class="flex items-center justify-between">
+<h2 class="font-headline-md text-headline-md text-on-surface">Referral Hub</h2>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-secondary font-label-sm text-label-sm">Instant Share</span>
+</div>
+<div class="space-y-space-sm">
+<div class="space-y-1">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Your Unique Referral Link</span>
+<div class="flex items-center rounded-lg bg-surface-container-lowest p-1.5 shadow-inner">
+<div class="px-2 text-on-surface-variant flex items-center">
+<span class="material-symbols-outlined text-[18px]">link</span>
+</div>
+<input class="w-full bg-transparent text-on-surface font-body-sm text-body-sm outline-none select-all truncate" id="refLinkInput" readonly="" type="text" value="https://apex.bet/join?ref=APEX-GH-784"/>
+<button class="shrink-0 h-9 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center gap-1 active:scale-95 transition-all shadow-[0_2px_10px_rgba(2,102,255,0.35)]" id="copyLinkBtn">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+<span>Copy</span>
+</button>
+</div>
+</div>
+<div class="space-y-1">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Referral Code</span>
+<div class="flex items-center justify-between rounded-lg bg-surface-container-lowest px-space-md py-2.5">
+<span class="font-label-lg text-label-lg tracking-widest text-primary font-mono font-extrabold" id="refCodeText">APEX-GH-784</span>
+<button class="flex items-center gap-1 font-label-sm text-label-sm font-bold text-secondary hover:text-on-surface transition-colors" id="copyCodeBtn">
+<span class="material-symbols-outlined text-[16px]">copy_all</span>
+<span>Copy Code</span>
+</button>
+</div>
+</div>
+</div>
+<div class="space-y-space-xs pt-space-xs">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">Share Instantly with Friends</span>
+<div class="grid grid-cols-4 gap-space-xs">
+<button class="flex flex-col items-center justify-center p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-highest transition-all group active:scale-95 shadow-sm" id="shareWhatsapp">
+<div class="w-10 h-10 rounded-full bg-primary-container/20 text-primary flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">chat</span>
+</div>
+<span class="mt-1 font-label-sm text-label-sm text-on-surface font-semibold">WhatsApp</span>
+</button>
+<button class="flex flex-col items-center justify-center p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-highest transition-all group active:scale-95 shadow-sm" id="shareTelegram">
+<div class="w-10 h-10 rounded-full bg-secondary-container/20 text-secondary flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">send</span>
+</div>
+<span class="mt-1 font-label-sm text-label-sm text-on-surface font-semibold">Telegram</span>
+</button>
+<button class="flex flex-col items-center justify-center p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-highest transition-all group active:scale-95 shadow-sm" id="shareTwitter">
+<div class="w-10 h-10 rounded-full bg-surface-container-highest text-on-surface flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">share</span>
+</div>
+<span class="mt-1 font-label-sm text-label-sm text-on-surface font-semibold">X / Twitter</span>
+</button>
+<button class="flex flex-col items-center justify-center p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-highest transition-all group active:scale-95 shadow-sm" id="shareFacebook">
+<div class="w-10 h-10 rounded-full bg-secondary-container/20 text-secondary-fixed flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">public</span>
+</div>
+<span class="mt-1 font-label-sm text-label-sm text-on-surface font-semibold">Facebook</span>
+</button>
+</div>
+</div>
+</div>
+<div class="space-y-space-sm">
+<div class="grid grid-cols-3 gap-space-xs">
+<div class="rounded-lg bg-surface-container p-space-sm flex flex-col justify-between shadow-md">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Total Invited</span>
+<div class="mt-1 flex items-baseline gap-1">
+<span class="font-headline-md text-headline-md text-on-surface">6</span>
+<span class="font-label-sm text-label-sm text-primary">users</span>
+</div>
+</div>
+<div class="rounded-lg bg-surface-container p-space-sm flex flex-col justify-between shadow-md">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Active Today</span>
+<div class="mt-1 flex items-baseline gap-1">
+<span class="font-headline-md text-headline-md text-secondary">4</span>
+<span class="w-1.5 h-1.5 rounded-full bg-primary inline-block"></span>
+</div>
+</div>
+<div class="rounded-lg bg-surface-container p-space-sm flex flex-col justify-between shadow-md">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Earned Cash</span>
+<div class="mt-1 flex flex-col">
+<span class="font-headline-md text-headline-md text-primary">$34.50</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">517 GHS</span>
+</div>
+</div>
+</div>
+<div class="rounded-lg bg-surface-container overflow-hidden shadow-lg">
+<div class="p-space-md bg-surface-container-high flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[20px] text-primary">diversity_3</span>
+<h2 class="font-headline-md text-headline-md text-on-surface">My Team Members</h2>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm text-label-sm">4 Recent</span>
+</div>
+<div class="divide-y divide-surface-container-highest/0">
+<div class="p-space-md flex items-center justify-between hover:bg-surface-container-high transition-colors">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-surface-container-highest text-primary flex items-center justify-center font-label-lg text-label-lg font-bold shadow-inner">
+              KM
+            </div>
+<div class="flex flex-col">
+<span class="font-label-lg text-label-lg text-on-surface font-semibold">Kofi Mensah</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Joined yesterday • Accra</span>
+</div>
+</div>
+<div class="flex flex-col items-end gap-1">
+<span class="px-2 py-0.5 rounded-full bg-primary/15 text-primary font-label-sm text-label-sm font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+              Verified &amp; Deposited
+            </span>
+<span class="font-label-sm text-label-sm text-primary font-semibold">+$0.50 Bonus</span>
+</div>
+</div>
+<div class="p-space-md flex items-center justify-between hover:bg-surface-container-high transition-colors bg-surface-container-low/40">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-surface-container-highest text-secondary flex items-center justify-center font-label-lg text-label-lg font-bold shadow-inner">
+              ED
+            </div>
+<div class="flex flex-col">
+<span class="font-label-lg text-label-lg text-on-surface font-semibold">Emmanuel D.</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Joined 2 days ago • Kumasi</span>
+</div>
+</div>
+<div class="flex flex-col items-end gap-1">
+<span class="px-2 py-0.5 rounded-full bg-primary/15 text-primary font-label-sm text-label-sm font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+              Verified &amp; Deposited
+            </span>
+<span class="font-label-sm text-label-sm text-primary font-semibold">+$0.50 Bonus</span>
+</div>
+</div>
+<div class="p-space-md flex items-center justify-between hover:bg-surface-container-high transition-colors">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-surface-container-highest text-tertiary flex items-center justify-center font-label-lg text-label-lg font-bold shadow-inner">
+              PB
+            </div>
+<div class="flex flex-col">
+<span class="font-label-lg text-label-lg text-on-surface font-semibold">Prince B.</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Joined 3 days ago • Takoradi</span>
+</div>
+</div>
+<div class="flex flex-col items-end gap-1">
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm font-semibold flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">pending</span>
+              Pending Verification
+            </span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">$0.00 Waiting</span>
+</div>
+</div>
+<div class="p-space-md flex items-center justify-between hover:bg-surface-container-high transition-colors bg-surface-container-low/40">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-surface-container-highest text-primary-container flex items-center justify-center font-label-lg text-label-lg font-bold shadow-inner">
+              AS
+            </div>
+<div class="flex flex-col">
+<span class="font-label-lg text-label-lg text-on-surface font-semibold">Aba S.</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Joined 4 days ago • Tema</span>
+</div>
+</div>
+<div class="flex flex-col items-end gap-1">
+<span class="px-2 py-0.5 rounded-full bg-secondary-container/20 text-secondary font-label-sm text-label-sm font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]" style="font-variation-settings: 'FILL' 1;">sports_esports</span>
+              Active in Games
+            </span>
+<span class="font-label-sm text-label-sm text-primary font-semibold">+$1.20 Rev-Share</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="rounded-lg bg-surface-container-low p-space-md space-y-space-xs shadow-inner">
+<div class="flex items-center gap-1.5 text-tertiary">
+<span class="material-symbols-outlined text-[18px]">verified_user</span>
+<h3 class="font-label-lg text-label-lg font-bold">Campaign Rules &amp; Anti-Fraud Policy</h3>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
+      Invited friends must verify their mobile phone number via SMS OTP and complete at least one game round in any digital casino or sports market.
+    </p>
+<div class="flex items-start gap-1.5 p-2 rounded bg-surface-container-lowest text-error font-body-sm text-body-sm">
+<span class="material-symbols-outlined text-[18px] shrink-0 mt-0.5">warning</span>
+<span>Strict Policy: Multiple or duplicate accounts on the same device or IP address are flagged immediately and reward eligibility will be revoked permanently.</span>
+</div>
+</div>
+<div class="fixed bottom-20 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold shadow-[0_8px_24px_rgba(63,227,114,0.4)] opacity-0 pointer-events-none transition-all duration-300 z-50 flex items-center gap-1.5" id="toastNotification">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+<span id="toastMsg">Copied to clipboard!</span>
+</div>
+</div>
+<script>
+  (function() {
+    const toast = document.getElementById('toastNotification');
+    const toastMsg = document.getElementById('toastMsg');
+    let toastTimeout;
+
+    function showToast(message) {
+      if (!toast) return;
+      toastMsg.textContent = message;
+      toast.classList.remove('opacity-0', 'pointer-events-none');
+      toast.classList.add('opacity-100');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0', 'pointer-events-none');
+      }, 2200);
+    }
+
+    const copyLinkBtn = document.getElementById('copyLinkBtn');
+    const refLinkInput = document.getElementById('refLinkInput');
+    if (copyLinkBtn && refLinkInput) {
+      copyLinkBtn.addEventListener('click', () => {
+        navigator.clipboard.writeText(refLinkInput.value).then(() => {
+          showToast('Referral link copied!');
+        }).catch(() => {
+          refLinkInput.select();
+          document.execCommand('copy');
+          showToast('Referral link copied!');
+        });
+      });
+    }
+
+    const copyCodeBtn = document.getElementById('copyCodeBtn');
+    const refCodeText = document.getElementById('refCodeText');
+    if (copyCodeBtn && refCodeText) {
+      copyCodeBtn.addEventListener('click', () => {
+        const code = refCodeText.textContent.trim();
+        navigator.clipboard.writeText(code).then(() => {
+          showToast(`Code ${code} copied!`);
+        });
+      });
+    }
+
+    const shareWhatsapp = document.getElementById('shareWhatsapp');
+    if (shareWhatsapp) {
+      shareWhatsapp.addEventListener('click', () => {
+        const text = encodeURIComponent('Join me on Apex and get free instant bonuses with code APEX-GH-784: https://apex.bet/join?ref=APEX-GH-784');
+        window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
+      });
+    }
+
+    const shareTelegram = document.getElementById('shareTelegram');
+    if (shareTelegram) {
+      shareTelegram.addEventListener('click', () => {
+        const url = encodeURIComponent('https://apex.bet/join?ref=APEX-GH-784');
+        const text = encodeURIComponent('Play and win instant cash on Apex using my link:');
+        window.open(`https://t.me/share/url?url=${url}&text=${text}`, '_blank');
+      });
+    }
+
+    const shareTwitter = document.getElementById('shareTwitter');
+    if (shareTwitter) {
+      shareTwitter.addEventListener('click', () => {
+        const text = encodeURIComponent('Grab free 75 GHS instant cash bonus on Apex! Use code APEX-GH-784: https://apex.bet/join?ref=APEX-GH-784');
+        window.open(`https://twitter.com/intent/tweet?text=${text}`, '_blank');
+      });
+    }
+
+    const shareFacebook = document.getElementById('shareFacebook');
+    if (shareFacebook) {
+      shareFacebook.addEventListener('click', () => {
+        const url = encodeURIComponent('https://apex.bet/join?ref=APEX-GH-784');
+        window.open(`https://www.facebook.com/sharer/sharer.php?u=${url}`, '_blank');
+      });
+    }
+  })();
+</script></main><nav class="fixed bottom-0 inset-x-0 z-50 pb-safe bg-surface-container-low/95 backdrop-blur-xl shadow-[0_-8px_24px_rgba(0,0,0,0.6)]" data-active-classes="text-secondary-container relative before:content-[''] before:absolute before:top-1 before:w-6 before:h-0.5 before:bg-secondary-container before:rounded-full before:shadow-[0_0_12px_#0266ff]"><div class="flex justify-around items-center h-16 px-space-xs"><a class="flex flex-col items-center justify-center gap-0.5 w-16 h-full text-on-surface-variant hover:text-on-surface transition-all active:scale-90" data-path="home" href="#"><span class="material-symbols-outlined text-[22px]">home</span><span class="font-label-sm text-label-sm">Home</span></a><a class="flex flex-col items-center justify-center gap-0.5 w-16 h-full text-on-surface-variant hover:text-on-surface transition-all active:scale-90" data-path="games" href="#"><span class="material-symbols-outlined text-[22px]">sports_esports</span><span class="font-label-sm text-label-sm">Games</span></a><a class="flex flex-col items-center justify-center gap-0.5 w-16 h-full text-on-surface-variant hover:text-on-surface transition-all active:scale-90" data-path="invest" href="#"><span class="material-symbols-outlined text-[22px]">trending_up</span><span class="font-label-sm text-label-sm">Invest</span></a><a aria-current="page" class="flex flex-col items-center justify-center gap-0.5 w-16 h-full transition-all active:scale-90 text-secondary-container relative before:content-[''] before:absolute before:top-1 before:w-6 before:h-0.5 before:bg-secondary-container before:rounded-full before:shadow-[0_0_12px_#0266ff]" data-path="free-money" href="#"><span class="absolute top-1 right-2 px-1 py-0.2 rounded-full bg-tertiary-container text-on-tertiary-container font-label-sm text-[8px] font-bold tracking-tight shadow-[0_2px_6px_rgba(255,140,106,0.4)] animate-bounce">$5</span><span class="material-symbols-outlined text-[22px]">redeem</span><span class="font-label-sm text-label-sm">Free Money</span></a><a class="flex flex-col items-center justify-center gap-0.5 w-16 h-full text-on-surface-variant hover:text-on-surface transition-all active:scale-90" data-path="admin" href="#"><span class="material-symbols-outlined text-[22px]">admin_panel_settings</span><span class="font-label-sm text-label-sm">Admin</span></a></div></nav></body></html>

@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_stack" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#0f131d;color:#dfe2f1;font-family:'Plus Jakarta Sans',sans-serif;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"on-error-container":"#ffdad6","on-tertiary":"#5f1600","surface-variant":"#313540","surface-dim":"#0f131d","on-tertiary-container":"#7a1e00","inverse-on-surface":"#2c303b","inverse-primary":"#006e2e","surface-bright":"#353944","on-surface":"#dfe2f1","primary-fixed":"#67ff8c","tertiary":"#ffb5a1","tertiary-fixed-dim":"#ffb59f","on-surface-variant":"#bbcbb9","background":"#0f131d","surface-container-lowest":"#0a0e18","surface-container-highest":"#313540","primary-container":"#00c659","on-tertiary-fixed":"#3b0a00","on-secondary-container":"#f9f7ff","inverse-surface":"#dfe2f1","error-container":"#93000a","surface":"#0f131d","on-background":"#dfe2f1","outline-variant":"#3c4a3c","surface-container-high":"#262a35","on-tertiary-fixed-variant":"#862200","surface-container":"#1c1f2a","surface-container-low":"#171b26","secondary":"#b3c5ff","on-primary":"#003914","secondary-container":"#0266ff","primary":"#3fe372","on-secondary":"#002b75","secondary-fixed-dim":"#b3c5ff","on-primary-fixed-variant":"#005321","on-secondary-fixed":"#001849","on-primary-fixed":"#002109","on-secondary-fixed-variant":"#003fa4","on-primary-container":"#004b1d","tertiary-fixed":"#ffdbd1","error":"#ffb4ab","surface-tint":"#3ee271","tertiary-container":"#ff8c6a","primary-fixed-dim":"#3ee271","secondary-fixed":"#dae1ff","on-error":"#690005","outline":"#869584"},borderRadius:{DEFAULT:"1rem",lg:"2rem",xl:"3rem",full:"9999px"},spacing:{"space-xs":"0.25rem","margin-desktop":"2rem","space-sm":"0.5rem","gutter-desktop":"1rem",gutter:"0.75rem","space-lg":"1rem",margin:"1rem","space-xl":"1.5rem","space-md":"0.75rem"},fontFamily:{"label-lg":["Plus Jakarta Sans"],"body-sm":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"headline-md":["Plus Jakarta Sans"],"label-sm":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"label-md":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"]},fontSize:{"label-lg":["14px",{lineHeight:"18px",letterSpacing:"0.01em",fontWeight:"700"}],"body-sm":["12px",{lineHeight:"16px",fontWeight:"400"}],"body-lg":["16px",{lineHeight:"24px",fontWeight:"500"}],"headline-xl":["36px",{lineHeight:"44px",letterSpacing:"-0.02em",fontWeight:"800"}],"headline-md":["18px",{lineHeight:"24px",fontWeight:"700"}],"label-sm":["10px",{lineHeight:"12px",letterSpacing:"0.04em",fontWeight:"700"}],"headline-lg":["24px",{lineHeight:"32px",letterSpacing:"-0.01em",fontWeight:"700"}],"label-md":["12px",{lineHeight:"16px",fontWeight:"600"}],"body-md":["14px",{lineHeight:"20px",fontWeight:"400"}]}}}};</script><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface font-body-md text-on-surface flex flex-col min-h-screen selection:bg-primary selection:text-on-primary"><header class="fixed top-0 inset-x-0 z-50 bg-surface-container-lowest/90 backdrop-blur-xl pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.5)]"><div class="h-16 px-space-md flex items-center justify-between gap-space-xs"><div class="flex items-center gap-space-xs"><button class="w-10 h-10 -ml-2 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-variant/40 active:scale-90 transition-all" onclick="history.back()"><span class="material-symbols-outlined text-[20px]">arrow_back_ios_new</span></button><img alt="Apex Brand Logo" class="h-7 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1VSDMXMDLiqN4Pd354AhwejrYxkuXbdiUNPENJTn2tBKcjPGPLz_ZFozFy-BbSNnC1rVQJdzZOlavrzMCoXbFPykpGZwSQx23KE6G313necvq945GSu25Xxc6nLg8_5NDei58dnVgXOf-eLkSO6CGGu0563nviaDrRdl0vFqNnY56gXUY2aTgmuDdgnVf_FrRpB7qJHByjOrOV3jn2AcgKBac4hU0TFBPz4uew0xqYI"/><h1 class="font-headline-md text-headline-md tracking-tight text-on-surface leading-tight truncate max-w-[140px]">Deposit Flow</h1></div><div class="flex items-center gap-space-xs"><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(63,227,114,0.3)]"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen"><div class="flex flex-col w-full px-space-md py-space-sm space-y-space-md pb-12">
+<!-- Subtle Ambient Glow -->
+<div class="relative overflow-hidden bg-surface-container-low rounded-lg p-space-md shadow-lg">
+<div class="flex items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center text-primary shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">near_me</span>
+</div>
+<div>
+<span class="font-label-sm text-label-sm text-on-surface-variant block uppercase tracking-wider">Geo Target</span>
+<p class="font-headline-md text-headline-md text-on-surface flex items-center gap-1.5 leading-none mt-0.5">
+            Ghana <span class="text-base leading-none">🇬🇭</span>
+</p>
+</div>
+</div>
+<div class="flex items-center gap-1 bg-surface-container px-2.5 py-1 rounded-full shadow-inner">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span class="font-label-sm text-label-sm text-primary">Live Detection</span>
+</div>
+</div>
+<!-- Switcher segmented pill -->
+<div class="mt-space-md bg-surface-container-lowest p-1 rounded-full flex gap-1 shadow-inner">
+<button class="flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 bg-secondary-container text-on-secondary-container shadow-md" id="btn-mode-gh" onclick="switchMode('gh')">
+<span>🇬🇭</span>
+<span>Ghana (MoMo &amp; Crypto)</span>
+</button>
+<button class="flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 text-on-surface-variant hover:text-on-surface" id="btn-mode-intl" onclick="switchMode('intl')">
+<span class="material-symbols-outlined text-[16px]">public</span>
+<span>Other Countries</span>
+</button>
+</div>
+</div>
+<!-- GHANA VIEW (Active Flow) -->
+<div class="flex flex-col space-y-space-md transition-opacity duration-300" id="view-ghana">
+<!-- Status highlight badge -->
+<div class="bg-surface-container flex items-center justify-between px-space-md py-space-sm rounded-DEFAULT shadow-sm">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-primary text-[20px]" style="font-variation-settings: 'FILL' 1;">verified_user</span>
+<span class="font-label-md text-label-md text-on-surface">Local Mobile Money &amp; Global Crypto Enabled</span>
+</div>
+<span class="font-label-sm text-label-sm bg-primary-container text-on-primary-container px-2 py-0.5 rounded-full font-bold">0% FEES</span>
+</div>
+<!-- Payment Methods Grid -->
+<div class="space-y-space-xs">
+<div class="flex items-center justify-between px-1">
+<span class="font-label-md text-label-md text-on-surface-variant">Select Gateway</span>
+<span class="font-body-sm text-body-sm text-primary flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">bolt</span> Instant Prompt
+        </span>
+</div>
+<div class="grid grid-cols-2 gap-space-xs">
+<!-- MTN MoMo -->
+<div class="cursor-pointer bg-surface-container-high rounded-DEFAULT p-space-md flex flex-col justify-between h-28 relative overflow-hidden transition-all shadow-md" id="card-mtn" onclick="selectMethod('mtn')">
+<div class="flex justify-between items-start">
+<div class="w-9 h-9 rounded-full bg-[#fecb00] text-black flex items-center justify-center font-black font-label-lg text-label-lg shadow-sm">
+              M
+            </div>
+<span class="method-indicator w-4 h-4 rounded-full bg-primary flex items-center justify-center text-on-primary">
+<span class="material-symbols-outlined text-[12px] font-bold">check</span>
+</span>
+</div>
+<div>
+<p class="font-headline-md text-headline-md text-on-surface leading-tight">MTN MoMo</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">10 - 20,000 GHS</p>
+</div>
+</div>
+<!-- Telecel Cash -->
+<div class="cursor-pointer bg-surface-container rounded-DEFAULT p-space-md flex flex-col justify-between h-28 relative overflow-hidden transition-all opacity-80 hover:opacity-100 shadow-sm" id="card-telecel" onclick="selectMethod('telecel')">
+<div class="flex justify-between items-start">
+<div class="w-9 h-9 rounded-full bg-[#e60000] text-white flex items-center justify-center font-black font-label-lg text-label-lg shadow-sm">
+              T
+            </div>
+<span class="method-indicator w-4 h-4 rounded-full bg-surface-variant hidden items-center justify-center text-on-surface">
+<span class="material-symbols-outlined text-[12px]">check</span>
+</span>
+</div>
+<div>
+<p class="font-headline-md text-headline-md text-on-surface leading-tight">Telecel Cash</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Instant • 0% Fee</p>
+</div>
+</div>
+<!-- AT Money -->
+<div class="cursor-pointer bg-surface-container rounded-DEFAULT p-space-md flex flex-col justify-between h-28 relative overflow-hidden transition-all opacity-80 hover:opacity-100 shadow-sm" id="card-at" onclick="selectMethod('at')">
+<div class="flex justify-between items-start">
+<div class="w-9 h-9 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center font-black font-label-lg text-label-lg shadow-sm">
+              AT
+            </div>
+<span class="method-indicator w-4 h-4 rounded-full bg-surface-variant hidden items-center justify-center text-on-surface">
+<span class="material-symbols-outlined text-[12px]">check</span>
+</span>
+</div>
+<div>
+<p class="font-headline-md text-headline-md text-on-surface leading-tight">AT Money</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">AirtelTigo Express</p>
+</div>
+</div>
+<!-- Crypto Gateway -->
+<div class="cursor-pointer bg-surface-container rounded-DEFAULT p-space-md flex flex-col justify-between h-28 relative overflow-hidden transition-all opacity-80 hover:opacity-100 shadow-sm" onclick="switchMode('intl')">
+<div class="flex justify-between items-start">
+<div class="w-9 h-9 rounded-full bg-surface-variant text-primary flex items-center justify-center shadow-sm">
+<span class="material-symbols-outlined text-[20px]">currency_bitcoin</span>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant text-[16px]">open_in_new</span>
+</div>
+<div>
+<p class="font-headline-md text-headline-md text-on-surface leading-tight">Crypto Hub</p>
+<p class="font-body-sm text-body-sm text-secondary">USDT • BTC • ETH</p>
+</div>
+</div>
+</div>
+</div>
+<!-- Amount and Mobile Inputs -->
+<div class="bg-surface-container-low rounded-DEFAULT p-space-md space-y-space-md shadow-lg">
+<div class="space-y-space-xs">
+<label class="font-label-md text-label-md text-on-surface-variant block">Deposit Amount (GHS)</label>
+<div class="relative flex items-center bg-surface-container-highest rounded-full px-space-md py-space-sm shadow-inner">
+<span class="font-headline-md text-headline-md text-primary font-bold pr-2">GH₵</span>
+<input class="w-full bg-transparent font-headline-lg text-headline-lg text-on-surface focus:outline-none" id="deposit-amount" placeholder="0.00" type="number" value="100"/>
+<span class="font-label-sm text-label-sm bg-surface-container text-on-surface-variant px-2 py-1 rounded-full uppercase">Instant</span>
+</div>
+</div>
+<!-- Quick Amount Selector Pills -->
+<div class="space-y-space-xs">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Fast Select</span>
+<span class="font-label-sm text-label-sm text-secondary">Most Popular: 100 GHS</span>
+</div>
+<div class="grid grid-cols-3 gap-2">
+<button class="amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container-high text-on-surface active:scale-95 transition-all text-center" onclick="setAmount(50)">50 GHS</button>
+<button class="amt-btn py-2 rounded-full font-label-md text-label-md bg-secondary-container text-on-secondary-container active:scale-95 transition-all text-center shadow-md" onclick="setAmount(100)">100 GHS</button>
+<button class="amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container-high text-on-surface active:scale-95 transition-all text-center" onclick="setAmount(250)">250 GHS</button>
+<button class="amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container-high text-on-surface active:scale-95 transition-all text-center" onclick="setAmount(500)">500 GHS</button>
+<button class="amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container-high text-on-surface active:scale-95 transition-all text-center" onclick="setAmount(1000)">1,000 GHS</button>
+<button class="amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container text-on-surface-variant active:scale-95 transition-all text-center" onclick="focusCustomAmount()">Custom</button>
+</div>
+</div>
+<!-- Phone Number Field -->
+<div class="space-y-space-xs">
+<label class="font-label-md text-label-md text-on-surface-variant block">Subscriber MoMo Number</label>
+<div class="flex items-center bg-surface-container-highest rounded-full px-space-md py-space-sm shadow-inner gap-2">
+<div class="flex items-center gap-1 border-none pr-1">
+<span class="text-base leading-none">🇬🇭</span>
+<span class="font-label-md text-label-md text-on-surface">+233</span>
+</div>
+<div class="w-px h-5 bg-surface-variant"></div>
+<input class="w-full bg-transparent font-headline-md text-headline-md text-on-surface tracking-wider focus:outline-none" placeholder="XX XXX XXXX" type="tel" value="24 819 0244"/>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">contact_phone</span>
+</div>
+</div>
+<!-- MoMo CTA Button -->
+<button class="w-full py-4 rounded-full bg-primary-container text-on-primary-container font-headline-md text-headline-md flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(0,198,89,0.35)] active:scale-[0.98] transition-all" onclick="triggerDepositSuccess()">
+<span class="material-symbols-outlined text-[24px]">send_to_mobile</span>
+<span>Deposit via MoMo Prompt</span>
+</button>
+<div class="flex items-center justify-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px] text-primary">timer</span>
+<span class="font-body-sm text-body-sm">USSD pin prompt will pop up automatically on your phone</span>
+</div>
+</div>
+</div>
+<!-- INTERNATIONAL & CRYPTO VIEW -->
+<div class="hidden flex-col space-y-space-md transition-opacity duration-300" id="view-international">
+<!-- Notice Card -->
+<div class="bg-surface-container-low rounded-DEFAULT p-space-md flex gap-space-sm shadow-md">
+<div class="w-8 h-8 rounded-full bg-surface-variant flex items-center justify-center text-secondary shrink-0">
+<span class="material-symbols-outlined text-[20px]">info</span>
+</div>
+<div>
+<p class="font-label-lg text-label-lg text-on-surface">International Access Mode</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5 leading-relaxed">
+          Only cryptocurrency deposit methods (USDT-TRC20, Bitcoin, Ethereum) are supported. Mobile Money networks are reserved for Ghana residents.
+        </p>
+</div>
+</div>
+<!-- Crypto Drawer Panel -->
+<div class="bg-surface-container rounded-DEFAULT p-space-md space-y-space-md shadow-lg">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<div class="w-7 h-7 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">account_balance_wallet</span>
+</div>
+<span class="font-headline-md text-headline-md text-on-surface">Crypto Gateway</span>
+</div>
+<span class="font-label-sm text-label-sm bg-surface-container-highest text-secondary px-2.5 py-1 rounded-full uppercase">Instant Crediting</span>
+</div>
+<!-- Network Selector -->
+<div class="space-y-space-xs">
+<label class="font-label-md text-label-md text-on-surface-variant block">Deposit Network</label>
+<div class="relative bg-surface-container-highest rounded-full px-space-md py-3 shadow-inner flex items-center justify-between cursor-pointer">
+<div class="flex items-center gap-2">
+<span class="w-2.5 h-2.5 rounded-full bg-primary"></span>
+<span class="font-label-lg text-label-lg text-on-surface" id="current-network-text">TRON (TRC-20) - Lowest Fee</span>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">expand_more</span>
+<select class="absolute inset-0 opacity-0 w-full h-full cursor-pointer" onchange="updateNetwork(this.value)">
+<option value="TRC20">TRON (TRC-20) - Lowest Fee</option>
+<option value="BEP20">BNB Smart Chain (BEP-20)</option>
+<option value="ERC20">Ethereum (ERC-20)</option>
+<option value="BTC">Bitcoin Native Network</option>
+</select>
+</div>
+</div>
+<!-- QR & Wallet Address Card -->
+<div class="bg-surface-container-lowest rounded-DEFAULT p-space-md flex flex-col items-center justify-center space-y-space-sm shadow-inner">
+<!-- SVG QR Code Representation -->
+<div class="w-40 h-40 bg-white p-2 rounded-xl flex items-center justify-center shadow-md">
+<svg class="w-full h-full text-black fill-current" viewbox="0 0 100 100">
+<rect fill="#000" height="25" rx="3" width="25" x="5" y="5"></rect>
+<rect fill="#fff" height="17" rx="2" width="17" x="9" y="9"></rect>
+<rect fill="#000" height="9" width="9" x="13" y="13"></rect>
+<rect fill="#000" height="25" rx="3" width="25" x="70" y="5"></rect>
+<rect fill="#fff" height="17" rx="2" width="17" x="74" y="9"></rect>
+<rect fill="#000" height="9" width="9" x="78" y="13"></rect>
+<rect fill="#000" height="25" rx="3" width="25" x="5" y="70"></rect>
+<rect fill="#fff" height="17" rx="2" width="17" x="9" y="74"></rect>
+<rect fill="#000" height="9" width="9" x="13" y="78"></rect>
+<!-- Pattern bits -->
+<rect fill="#000" height="6" width="6" x="36" y="8"></rect>
+<rect fill="#000" height="6" width="6" x="46" y="14"></rect>
+<rect fill="#000" height="6" width="6" x="56" y="8"></rect>
+<rect fill="#000" height="6" width="8" x="36" y="24"></rect>
+<rect fill="#000" height="6" width="12" x="48" y="28"></rect>
+<rect fill="#000" height="8" width="6" x="8" y="38"></rect>
+<rect fill="#000" height="6" width="8" x="20" y="44"></rect>
+<rect fill="#000" height="6" width="10" x="8" y="54"></rect>
+<rect fill="#0266ff" height="26" rx="4" width="26" x="36" y="40"></rect>
+<circle cx="49" cy="53" fill="#fff" r="6"></circle>
+<rect fill="#000" height="6" width="10" x="70" y="38"></rect>
+<rect fill="#000" height="8" width="8" x="84" y="44"></rect>
+<rect fill="#000" height="6" width="6" x="72" y="56"></rect>
+<rect fill="#000" height="16" width="6" x="36" y="72"></rect>
+<rect fill="#000" height="6" width="14" x="48" y="74"></rect>
+<rect fill="#000" height="8" width="6" x="48" y="84"></rect>
+<rect fill="#000" height="6" width="16" x="68" y="72"></rect>
+<rect fill="#000" height="10" width="14" x="74" y="82"></rect>
+</svg>
+</div>
+<div class="text-center">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">Single-Use Deposit Address</span>
+<p class="font-label-md text-label-md text-on-surface font-mono break-all mt-1 px-4 text-center" id="wallet-address">
+            TYD3v7Nk9vLQ9R4qWp7sVfXp6jFwR2tM1a
+          </p>
+</div>
+<button class="w-full py-3 rounded-full bg-secondary-container text-on-secondary-container font-label-lg text-label-lg flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md" id="copy-btn" onclick="copyCryptoAddress()">
+<span class="material-symbols-outlined text-[18px]">content_copy</span>
+<span id="copy-btn-text">Copy Address</span>
+</button>
+</div>
+<!-- Network Warning -->
+<div class="flex items-center gap-2 px-1">
+<span class="material-symbols-outlined text-[18px] text-tertiary">warning</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Send only selected asset on verified network. Minimum deposit: 10 USDT.</span>
+</div>
+</div>
+</div>
+<!-- Security Crediting Note (Omnipresent) -->
+<div class="bg-surface-container-lowest rounded-full py-3 px-space-md flex items-center justify-center gap-2 shadow-sm">
+<span class="material-symbols-outlined text-primary text-[18px]">verified</span>
+<span class="font-label-md text-label-md text-on-surface">Fast automatic crediting within 60 seconds</span>
+</div>
+<!-- Success Toast Modal Mockup (Hidden by Default) -->
+<div class="fixed inset-x-4 bottom-8 bg-surface-bright text-on-surface p-space-md rounded-DEFAULT shadow-[0_16px_32px_rgba(0,0,0,0.8)] flex items-center gap-space-sm transform translate-y-32 opacity-0 transition-all duration-300 z-50" id="toast-modal">
+<div class="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[24px]">phonelink_ring</span>
+</div>
+<div class="flex-1 min-w-0">
+<p class="font-headline-md text-headline-md leading-tight">USSD Prompt Dispatched</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant truncate">Authorize payment on your phone to complete crediting.</p>
+</div>
+<button class="text-on-surface-variant p-1" onclick="dismissToast()">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+</div>
+<script>
+  function switchMode(mode) {
+    const btnGh = document.getElementById('btn-mode-gh');
+    const btnIntl = document.getElementById('btn-mode-intl');
+    const viewGh = document.getElementById('view-ghana');
+    const viewIntl = document.getElementById('view-international');
+
+    if (mode === 'gh') {
+      btnGh.className = 'flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 bg-secondary-container text-on-secondary-container shadow-md';
+      btnIntl.className = 'flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 text-on-surface-variant hover:text-on-surface';
+      viewGh.classList.remove('hidden');
+      viewIntl.classList.add('hidden');
+    } else {
+      btnIntl.className = 'flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 bg-secondary-container text-on-secondary-container shadow-md';
+      btnGh.className = 'flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 text-on-surface-variant hover:text-on-surface';
+      viewIntl.classList.remove('hidden');
+      viewGh.classList.add('hidden');
+    }
+  }
+
+  function selectMethod(method) {
+    const cards = ['mtn', 'telecel', 'at'];
+    cards.forEach(c => {
+      const el = document.getElementById('card-' + c);
+      const indicator = el.querySelector('.method-indicator');
+      if (c === method) {
+        el.className = 'cursor-pointer bg-surface-container-high rounded-DEFAULT p-space-md flex flex-col justify-between h-28 relative overflow-hidden transition-all shadow-md';
+        indicator.classList.remove('hidden');
+        indicator.classList.add('flex');
+      } else {
+        el.className = 'cursor-pointer bg-surface-container rounded-DEFAULT p-space-md flex flex-col justify-between h-28 relative overflow-hidden transition-all opacity-80 hover:opacity-100 shadow-sm';
+        indicator.classList.add('hidden');
+        indicator.classList.remove('flex');
+      }
+    });
+  }
+
+  function setAmount(amt) {
+    document.getElementById('deposit-amount').value = amt;
+    document.querySelectorAll('.amt-btn').forEach(b => {
+      if (b.innerText.includes(amt + ' GHS')) {
+        b.className = 'amt-btn py-2 rounded-full font-label-md text-label-md bg-secondary-container text-on-secondary-container active:scale-95 transition-all text-center shadow-md';
+      } else {
+        b.className = 'amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container-high text-on-surface active:scale-95 transition-all text-center';
+      }
+    });
+  }
+
+  function focusCustomAmount() {
+    const input = document.getElementById('deposit-amount');
+    input.value = '';
+    input.focus();
+    document.querySelectorAll('.amt-btn').forEach(b => {
+      b.className = 'amt-btn py-2 rounded-full font-label-md text-label-md bg-surface-container-high text-on-surface active:scale-95 transition-all text-center';
+    });
+  }
+
+  function copyCryptoAddress() {
+    const addr = document.getElementById('wallet-address').innerText;
+    navigator.clipboard?.writeText(addr);
+    const btnText = document.getElementById('copy-btn-text');
+    const originalText = btnText.innerText;
+    btnText.innerText = 'Copied to Clipboard!';
+    setTimeout(() => {
+      btnText.innerText = originalText;
+    }, 2000);
+  }
+
+  function updateNetwork(val) {
+    const textEl = document.getElementById('current-network-text');
+    const addrEl = document.getElementById('wallet-address');
+    if (val === 'TRC20') {
+      textEl.innerText = 'TRON (TRC-20) - Lowest Fee';
+      addrEl.innerText = 'TYD3v7Nk9vLQ9R4qWp7sVfXp6jFwR2tM1a';
+    } else if (val === 'BEP20') {
+      textEl.innerText = 'BNB Smart Chain (BEP-20)';
+      addrEl.innerText = '0x88f2cA7a1d15C32782b8A64b4c466Ab188D4b953';
+    } else if (val === 'ERC20') {
+      textEl.innerText = 'Ethereum (ERC-20)';
+      addrEl.innerText = '0x32A3982eFF11A89D525a7Ea3881C8E75C3455921';
+    } else {
+      textEl.innerText = 'Bitcoin Native Network';
+      addrEl.innerText = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+    }
+  }
+
+  function triggerDepositSuccess() {
+    const toast = document.getElementById('toast-modal');
+    toast.classList.remove('translate-y-32', 'opacity-0');
+    toast.classList.add('translate-y-0', 'opacity-100');
+    setTimeout(() => {
+      dismissToast();
+    }, 4500);
+  }
+
+  function dismissToast() {
+    const toast = document.getElementById('toast-modal');
+    toast.classList.add('translate-y-32', 'opacity-0');
+    toast.classList.remove('translate-y-0', 'opacity-100');
+  }
+</script></main></body></html>

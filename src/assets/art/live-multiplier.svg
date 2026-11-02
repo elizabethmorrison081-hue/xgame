@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- XGAME artwork: Live Multiplier emblem. The Aviator plane climbing inside a gauge ring.
+       Transparent background: it sits on a card. -->
+  <defs>
+    <radialGradient id="disc" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#26357a" stop-opacity="0.95"/>
+      <stop offset="0.75" stop-color="#151c33" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#151c33" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="area" gradientUnits="userSpaceOnUse" x1="0" y1="110" x2="0" y2="200">
+      <stop offset="0" stop-color="#a3e635" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#a3e635" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#eaf0ff"/>
+      <stop offset="1" stop-color="#a9b5d2"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4f7ff"/>
+      <stop offset="1" stop-color="#9eabc9"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#4a5fc4"/>
+      <stop offset="0.6" stop-color="#1c2440"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </linearGradient>
+    <linearGradient id="trail" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#a3e635" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#a3e635" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="inside"><circle cx="120" cy="120" r="98"/></clipPath>
+    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+
+  <circle cx="120" cy="120" r="112" fill="url(#disc)"/>
+
+  <!-- gauge -->
+  <circle cx="120" cy="120" r="98" fill="none" stroke="#a3e635" stroke-opacity="0.55" stroke-width="3"/>
+  <circle cx="120" cy="120" r="74" fill="none" stroke="#eaf0ff" stroke-opacity="0.14" stroke-width="2" stroke-dasharray="3 7"/>
+  <circle cx="120" cy="120" r="48" fill="none" stroke="#eaf0ff" stroke-opacity="0.1" stroke-width="2"/>
+  <g stroke="#eaf0ff" stroke-opacity="0.5" stroke-width="3" stroke-linecap="round">
+    <path d="M120 10V18M120 222V230M10 120H18M222 120H230"/>
+  </g>
+  <g stroke="#eaf0ff" stroke-opacity="0.3" stroke-width="2" stroke-linecap="round">
+    <path d="M42 42 47 47M198 42 193 47M42 198 47 193M198 198 193 193"/>
+  </g>
+
+  <!-- curve -->
+  <g clip-path="url(#inside)">
+    <path d="M22 204C82 202 110 164 136 120V230H22Z" fill="url(#area)"/>
+    <path d="M22 204C82 202 110 164 136 120" fill="none" stroke="#a3e635" stroke-width="12" stroke-linecap="round" opacity="0.45" filter="url(#blur)"/>
+    <path d="M22 204C82 202 110 164 136 120" fill="none" stroke="#a3e635" stroke-width="5" stroke-linecap="round"/>
+    <path d="M22 204C82 202 110 164 136 120" fill="none" stroke="#f4ffd9" stroke-width="1.5" stroke-linecap="round" opacity="0.85"/>
+  </g>
+
+  <!-- plane -->
+  <g transform="translate(160 98) rotate(-30) scale(0.86)">
+    <ellipse cx="-2" cy="6" rx="70" ry="28" fill="#a3e635" opacity="0.22" filter="url(#blur)"/>
+    <path d="M-60 -5H-118L-60 5Z" fill="url(#trail)" opacity="0.75"/>
+    <path d="M16 -7L4 -25Q0 -29 -5 -26L-2 -7Z" fill="#8c9abb"/>
+    <path d="M-42 -8L-55 -31Q-59 -35 -63 -31L-60 -5Z" fill="url(#wing)"/>
+    <path d="M-55 -31Q-59 -35 -63 -31L-62 -24L-54 -24Z" fill="#a3e635"/>
+    <path d="M-38 3L-64 10Q-67 13 -62 14L-34 8Z" fill="#8c9abb"/>
+    <path d="M54 -8Q63 -6 64 1Q63 7 54 9L-36 7Q-52 5 -62 -3L-60 -8Q-46 -10 -34 -10Z" fill="url(#body)"/>
+    <path d="M50 1L-40 2L-46 5.5L46 5.2Z" fill="#a3e635"/>
+    <path d="M50 -6.6Q57 -5.4 59 -2.4L-28 -6.6Q-18 -8.2 50 -6.6Z" fill="#ffffff" opacity="0.75"/>
+    <path d="M28 -9.5C25 -18 17 -22 8 -22C0 -22 -5 -17 -8 -9.5Z" fill="url(#glass)"/>
+    <path d="M20 -12.5C18 -17 13 -19.5 8 -19.5" fill="none" stroke="#eaf0ff" stroke-width="1.6" stroke-linecap="round" opacity="0.8"/>
+    <path d="M-8 -9.5H28" stroke="#c3cde0" stroke-width="1.2"/>
+    <path d="M24 2L-2 32Q-7 37 -14 34L-8 4Z" fill="url(#wing)"/>
+    <path d="M-2 32Q-7 37 -14 34L-12 28L0 29Z" fill="#a3e635"/>
+    <ellipse cx="68" cy="0.5" rx="5" ry="28" fill="#eaf0ff" opacity="0.22"/>
+    <ellipse cx="68" cy="0.5" rx="2" ry="28" fill="#eaf0ff" opacity="0.35"/>
+    <path d="M63 -6Q74 0.5 63 7Z" fill="#a3e635"/>
+  </g>
+
+  <!-- sparkles -->
+  <g fill="#eaf0ff">
+    <path d="M62 64l2.5 7.5 7.5 2.5-7.5 2.5-2.5 7.5-2.5-7.5-7.5-2.5 7.5-2.5z" opacity="0.85"/>
+    <path d="M186 170l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" opacity="0.7"/>
+  </g>
+</svg>
