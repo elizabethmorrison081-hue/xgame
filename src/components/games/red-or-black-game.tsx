@@ -6,8 +6,8 @@ import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
 import { formatMoney, num } from '@/lib/money';
-import { playSound, usePreloadSounds, type Playing } from '@/lib/sound';
-import { RED_OR_BLACK, RED_OR_BLACK_PRELOAD } from './game-sounds';
+import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
+import { RED_OR_BLACK, RED_OR_BLACK_MUSIC, RED_OR_BLACK_PRELOAD } from './game-sounds';
 import { CardBack, PlayingCard, cardFromCode, isRed, type Card } from './playing-card';
 import { StakeInput } from './stake-input';
 
@@ -53,6 +53,7 @@ export function RedOrBlackGame() {
   const fanfare = useRef<{ sound: Playing | null }>({ sound: null });
 
   usePreloadSounds(RED_OR_BLACK_PRELOAD);
+  useMusic(RED_OR_BLACK_MUSIC);
 
   useEffect(() => {
     const pending = timers.current;

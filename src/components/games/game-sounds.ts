@@ -3,14 +3,15 @@
 // -20 and its landings -17 to -19; Aviator's take-off -19 and fly-away -17; wins -14 to -15 and the
 // failed sound -17; music -23, under everything else. Raise or lower a `volume` here to rebalance.
 //
-// The Bottle Flip flip/land/fall sounds and all the Aviator sounds are CC0 (public domain) recordings
-// from freesound.org (freesound.org/s/<id>), cut and levelled for the games:
+// The Bottle Flip flip/land/fall sounds, all the Aviator sounds and the Red or Black music are CC0
+// (public domain) recordings from freesound.org (freesound.org/s/<id>), cut and levelled for the games:
 //   flipsound    "Whoosh" by qubodup (60013) layered with "Bottle Slosh" by alegemaate (667272)
 //   landsound    "BottlePut" by qubodup (184285): a half-full plastic bottle set down on a table
 //   fallsound    "Water Bottle Drop" by austint30 (697601)
 //   Aviator      music "Airport Lounge" by code_box (651533); take-off: a Cessna 172 engine by
 //                TheRandomSoundByte2637 (737571) revved from idle; flew away: "Whoosh_Passby_Jet_Long"
 //                by Nox_Sound (623015); cash out: "Cash Register Purchase" by Zott820 (209578)
+//   Red or Black music "JAZZLOOP_120_bpm" by BaDoink (519621)
 import aviatorCashOut from '@/assets/sounds/cashoutsound_for_aviator.mp3';
 import aviatorFlewAway from '@/assets/sounds/flewawaysound_for_aviator.mp3';
 import aviatorMusic from '@/assets/sounds/backgroundmusic_for_aviator.mp3';
@@ -22,6 +23,7 @@ import bottleMusic from '@/assets/sounds/background_sound_for_bottleflip.mp3';
 import bottleVictory from '@/assets/sounds/victorysound_for_bottleflip.mp3';
 import redOrBlackChoice from '@/assets/sounds/redorblackchoicebuttonclick.mp3';
 import redOrBlackFailed from '@/assets/sounds/redorblack_failedchoicesound.mp3';
+import redOrBlackMusic from '@/assets/sounds/backgroundmusic_for_redorblack.mp3';
 import redOrBlackVictory from '@/assets/sounds/victorysound_for_redorblack.mp3';
 import stakeClick from '@/assets/sounds/stakeamount_plusandminus_buttonclick.mp3';
 import type { Music, Sound } from '@/lib/sound';
@@ -34,6 +36,9 @@ export const RED_OR_BLACK = {
   failed: { src: redOrBlackFailed, volume: 0.85 },
   victory: { src: redOrBlackVictory, volume: 0.55 },
 } satisfies Record<string, Sound>;
+
+/** 96 beats at 120 BPM: the loop's exact length. */
+export const RED_OR_BLACK_MUSIC: Music = { src: redOrBlackMusic, volume: 0.52, loopSeconds: 48 };
 
 export const BOTTLE_FLIP = {
   flip: { src: bottleFlip, volume: 0.55 },

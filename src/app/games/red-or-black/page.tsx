@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export default function RedOrBlackPage() {
   return (
     <>
-      <StackHeader title="Red or Black" actions={<SoundButtons />} />
+      <StackHeader title="Red or Black" actions={<SoundButtons music />} />
       <main className="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen">
         <RedOrBlackGame />
       </main>
