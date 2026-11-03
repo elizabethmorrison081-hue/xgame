@@ -1,7 +1,10 @@
 {
-  "name": "apex",
+  "name": "xgame",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -13,23 +16,23 @@
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
-    "libphonenumber-js": "^1.13.15",
-    "next": "16.4.2",
-    "qrcode-generator": "^2.0.4",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "server-only": "^0.0.1"
-  },
-  "devDependencies": {
-    "@electric-sql/pglite": "^0.5.14",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "autoprefixer": "^10.4.21",
-    "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "libphonenumber-js": "^1.13.15",
+    "next": "16.4.2",
     "postcss": "^8.5.6",
+    "qrcode-generator": "^2.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1",
     "tailwindcss": "3.4.19",
     "typescript": "^5"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.14",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.2"
   }
 }

@@ -6,6 +6,8 @@ import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
 import { formatMoney, num } from '@/lib/money';
+import { playSound, usePreloadSounds, type Playing } from '@/lib/sound';
+import { RED_OR_BLACK, RED_OR_BLACK_PRELOAD } from './game-sounds';
 import { CardBack, PlayingCard, cardFromCode, isRed, type Card } from './playing-card';
 import { StakeInput } from './stake-input';
 
@@ -47,10 +49,18 @@ export function RedOrBlackGame() {
   const [error, setError] = useState('');
   const [round, setRound] = useState(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // The victory sound runs about 10 s; it's cut short when the next round starts or the page closes.
+  const fanfare = useRef<{ sound: Playing | null }>({ sound: null });
+
+  usePreloadSounds(RED_OR_BLACK_PRELOAD);
 
   useEffect(() => {
     const pending = timers.current;
-    return () => pending.forEach(clearTimeout);
+    const victory = fanfare.current;
+    return () => {
+      pending.forEach(clearTimeout);
+      victory.sound?.stop();
+    };
   }, []);
 
   // The player's deck, recent colours and stats, kept on the server.
@@ -80,6 +90,9 @@ export function RedOrBlackGame() {
 
   async function predict(pick: Color) {
     if (phase === 'dealing' || phase === 'revealing') return;
+    playSound(RED_OR_BLACK.choice);
+    fanfare.current.sound?.stop(0.3);
+    fanfare.current.sound = null;
     if (balance !== null && stake > balance) {
       setError(friendlyMessage('insufficient_funds'));
       return;
@@ -118,6 +131,8 @@ export function RedOrBlackGame() {
     });
     later(wait + FLIP_MS, () => {
       const won = result.won;
+      if (won) fanfare.current.sound = playSound(RED_OR_BLACK.victory);
+      else playSound(RED_OR_BLACK.failed);
       setBalance(num(result.balance));
       setOutcome({ won, amount: won ? num(result.payout) - num(result.stake) : num(result.stake), pick });
       setColors((c) => [colorOf(card), ...c].slice(0, 16));

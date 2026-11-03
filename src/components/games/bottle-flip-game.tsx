@@ -7,6 +7,7 @@ import { Icon } from '@/components/icon';
 import { postJson, rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
 import { formatMoney, num } from '@/lib/money';
+import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
 import {
   BOTTLE,
   MAX_LIFT,
@@ -26,6 +27,7 @@ import {
   type Body,
   type Launch,
 } from './bottle-physics';
+import { BOTTLE_FLIP, BOTTLE_FLIP_MUSIC, BOTTLE_FLIP_PRELOAD } from './game-sounds';
 import { StakeInput } from './stake-input';
 
 const PAYOUT = 2;
@@ -52,12 +54,19 @@ export function BottleFlipGame() {
   const later = useRef<ReturnType<typeof setTimeout>[]>([]);
   // The server's verdict on the flip in the air; it decides the result and the payout.
   const verdict = useRef<Promise<FlipResult> | null>(null);
+  // The victory sound, cut short by the next flip or by leaving the page.
+  const fanfare = useRef<{ sound: Playing | null }>({ sound: null });
+
+  usePreloadSounds(BOTTLE_FLIP_PRELOAD);
+  useMusic(BOTTLE_FLIP_MUSIC);
 
   useEffect(() => {
     const timers = later.current;
+    const victory = fanfare.current;
     return () => {
       cancelAnimationFrame(anim.current);
       timers.forEach(clearTimeout);
+      victory.sound?.stop();
     };
   }, []);
 
@@ -104,6 +113,7 @@ export function BottleFlipGame() {
     }
     const won = result.won;
     const amount = won ? num(result.payout) - num(result.stake) : num(result.stake);
+    if (won) fanfare.current.sound = playSound(BOTTLE_FLIP.victory);
     setBalance(num(result.balance));
     setStats(result.stats);
     setOutcome({
@@ -143,6 +153,7 @@ export function BottleFlipGame() {
       const floorHit = Math.max(...corners(b).map((c) => c.y)) >= WORLD.floorY;
       if (floorHit) {
         // Thud onto the floor, lying on its side.
+        playSound(BOTTLE_FLIP.fall, { rate: 0.9 });
         const side = normalize(b.angle) >= 0 ? 1 : -1;
         setBody(restOn({ ...b, angle: lyingAngle(b.angle, side) }, WORLD.floorY));
         void finish(false, title, 'The bottle went over the edge.');
@@ -162,7 +173,9 @@ export function BottleFlipGame() {
       const b = toppleFrame(from, target, progress, surfaceY);
       setBody(b);
       if (progress < 1) return true;
-      // Lying down, it skids along the top a little before friction stops it.
+      // Slaps down on its side (softer on the floor, where it already hit once), then skids along
+      // the top a little before friction stops it.
+      playSound(BOTTLE_FLIP.fall, { volume: onFloor ? 0.6 : 1 });
       setPhase('sliding');
       let slide = { ...b, vx: from.vx * 0.7 + side * 0.07 };
       animate((ms, dt) => {
@@ -210,6 +223,9 @@ export function BottleFlipGame() {
         if (step.landing) {
           setBody(b);
           const landing = step.landing;
+          // Touchdown: a clean thunk on the table (lighter when it lands tilted), a thud on the floor.
+          if (landing.kind === 'floor') playSound(BOTTLE_FLIP.fall, { rate: 0.9 });
+          else playSound(BOTTLE_FLIP.land, { volume: landing.kind === 'upright' ? 1 : 0.7 });
           if (landing.kind === 'upright') settleUpright(b, landing.wobble);
           else if (landing.kind === 'topple') topple(b, landing.side, WORLD.surfaceY, dir, false);
           else topple(b, normalize(b.angle) >= 0 ? 1 : -1, WORLD.floorY, dir, true);
@@ -234,6 +250,8 @@ export function BottleFlipGame() {
     }
     setError('');
     setOutcome(null);
+    fanfare.current.sound?.stop(0.3);
+    fanfare.current.sound = null;
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = toScene(e);
     drag.current = { startX: p.x, startY: p.y, samples: [{ t: performance.now(), ...p }] };
@@ -274,6 +292,7 @@ export function BottleFlipGame() {
         const k = Math.min(1, elapsed / 220);
         setBody({ ...STILL, y: from + (REST.y - from) * k * k });
         if (k < 1) return true;
+        if (launch.lift > 6) playSound(BOTTLE_FLIP.land, { volume: 0.45 });
         setPhase('idle');
         return false;
       });
@@ -283,6 +302,8 @@ export function BottleFlipGame() {
     // The stake is placed as the bottle leaves the hand; the server replays this exact flick.
     verdict.current = postJson<FlipResult>('/api/games/bottle-flip', { stake, launch });
     verdict.current.catch(() => {});
+    // Whoosh and slosh as it leaves the hand, a touch higher for a harder flick (vy runs -0.45 to -1.25).
+    playSound(BOTTLE_FLIP.flip, { rate: 0.9 + 0.25 * Math.min(1, Math.max(0, (-start.vy - 0.45) / 0.8)) });
     fly(start);
   }
 

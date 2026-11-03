@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import type { ReactNode } from 'react';
 import { BrandMark } from './brand-logo';
 import { Icon } from './icon';
 
-/** Top bar of pushed screens (no tab bar): back button, brand and screen title. */
-export function StackHeader({ title }: { title: string }) {
+/** Top bar of pushed screens (no tab bar): back button, brand and screen title, then any `actions` beside the profile button. */
+export function StackHeader({ title, actions }: { title: string; actions?: ReactNode }) {
   const router = useRouter();
 
   function goBack() {
@@ -33,6 +34,7 @@ export function StackHeader({ title }: { title: string }) {
           </h1>
         </div>
         <div className="flex items-center gap-space-xs">
+          {actions}
           <Link
             href="/profile"
             aria-label="Profile"

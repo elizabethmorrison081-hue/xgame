@@ -6,9 +6,12 @@ import aviatorSky from '@/assets/art/aviator-sky.svg';
 import { useApp } from '@/components/app/app-provider';
 import { BrandMark } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
+import type { IconName } from '@/components/icon-names';
 import { rpc } from '@/lib/api';
 import { ApiError, friendlyMessage } from '@/lib/errors';
 import { formatMoney, num } from '@/lib/money';
+import { playSound, setSoundSettings, useMusic, usePreloadSounds, useSoundSettings, type Playing } from '@/lib/sound';
+import { AVIATOR, AVIATOR_MUSIC, AVIATOR_PRELOAD } from './game-sounds';
 import { StakeInput } from './stake-input';
 
 // Rounds run on the server and are shared by every player. The multiplier grows as
@@ -115,6 +118,10 @@ export function AviatorGame() {
   const announced = useRef(new Set<number>());
   const autoBetRound = useRef<[number, number]>([0, 0]);
   const toastIds = useRef(0);
+  const sound = useSoundSettings();
+
+  usePreloadSounds(AVIATOR_PRELOAD);
+  useMusic(AVIATOR_MUSIC);
 
   useEffect(() => {
     slotsRef.current = slots;
@@ -182,34 +189,53 @@ export function AviatorGame() {
     };
   }, [profile, setBalance]);
 
-  // Animation frame: phase and multiplier from the server's timeline.
+  // Animation frame: phase and multiplier from the server's timeline, with the take-off and
+  // fly-away sounds as each flight starts and ends.
   useEffect(() => {
     let raf = 0;
+    let seen: { round: number; phase: Phase } | null = null;
+    let takeOff: Playing | null = null;
     const tick = () => {
       const s = stateRef.current;
       if (s) {
         const now = Date.now() + clock.current.offset;
         const r = s.round;
         const crashAt = r.crash_at;
+        let next: Frame;
         if (crashAt !== undefined && (now >= crashAt || r.phase === 'crashed')) {
-          setFrame({
+          next = {
             phase: 'crashed',
             waitLeft: 0,
             flightMs: Math.max(0, crashAt - r.flight_starts_at),
             crashedMs: Math.max(0, now - crashAt),
             multiplier: num(r.crash_point, 1),
-          });
+          };
         } else if (now >= r.flight_starts_at) {
           const flightMs = now - r.flight_starts_at;
-          setFrame({ phase: 'flying', waitLeft: 0, flightMs, crashedMs: 0, multiplier: multiplierAt(flightMs) });
+          next = { phase: 'flying', waitLeft: 0, flightMs, crashedMs: 0, multiplier: multiplierAt(flightMs) };
         } else {
-          setFrame({ phase: 'waiting', waitLeft: Math.min(1, (r.flight_starts_at - now) / WAIT_MS), flightMs: 0, crashedMs: 0, multiplier: 1 });
+          next = { phase: 'waiting', waitLeft: Math.min(1, (r.flight_starts_at - now) / WAIT_MS), flightMs: 0, crashedMs: 0, multiplier: 1 };
         }
+        // Only changes seen live make a sound: not the moment the page opened on, nor one long past
+        // (a slow connection, or coming back to the tab).
+        if (seen && (seen.round !== r.id || seen.phase !== next.phase)) {
+          if (next.phase === 'flying' && next.flightMs < 1500) {
+            takeOff = playSound(AVIATOR.takeOff);
+          } else if (next.phase === 'crashed' && next.crashedMs < 3000) {
+            takeOff?.stop(0.15);
+            playSound(AVIATOR.flewAway);
+          }
+        }
+        seen = { round: r.id, phase: next.phase };
+        setFrame(next);
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      takeOff?.stop();
+    };
   }, []);
 
   const mine = useMemo(() => state?.mine ?? [], [state]);
@@ -220,6 +246,7 @@ export function AviatorGame() {
     for (const bet of mine) {
       if (bet.status === 'cashed' && bet.auto_cashout !== null && !announced.current.has(bet.id)) {
         announced.current.add(bet.id);
+        playSound(AVIATOR.cashOut);
         showToast(
           `You have cashed out! ${num(bet.cashout_multiplier).toFixed(2)}x`,
           'win',
@@ -273,6 +300,7 @@ export function AviatorGame() {
         const result = await rpc<{ bet: MyBet; balance: number }>('aviator_cashout', { p_bet: bet.id });
         setBalance(num(result.balance));
         announced.current.add(result.bet.id);
+        playSound(AVIATOR.cashOut);
         showToast(
           `You have cashed out! ${num(result.bet.cashout_multiplier).toFixed(2)}x`,
           'win',
@@ -345,7 +373,19 @@ export function AviatorGame() {
         </div>
         {menuOpen && (
           <div className="absolute right-2 top-full mt-1 w-56 rounded-xl bg-surface-container-high shadow-2xl overflow-hidden font-label-md text-label-md z-50">
-            <button type="button" onClick={openHistory} className="w-full px-4 py-3 text-left flex items-center gap-2 hover:bg-white/5">
+            <MenuSwitch
+              icon={sound.effects ? 'volume_up' : 'volume_off'}
+              label="Sound"
+              checked={sound.effects}
+              onChange={(effects) => setSoundSettings({ effects })}
+            />
+            <MenuSwitch
+              icon={sound.music ? 'music_note' : 'music_off'}
+              label="Music"
+              checked={sound.music}
+              onChange={(music) => setSoundSettings({ music })}
+            />
+            <button type="button" onClick={openHistory} className="w-full px-4 py-3 text-left flex items-center gap-2 border-t border-white/10 hover:bg-white/5">
               <Icon name="history" className="text-[18px] text-white/60" />
               My Bet History
             </button>
@@ -732,11 +772,34 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
       onClick={() => onChange(!checked)}
       className="flex items-center gap-1.5 font-label-md text-label-md text-white/70"
     >
-      <span className={`w-8 h-4 rounded-full p-0.5 transition-colors ${checked ? 'bg-primary' : 'bg-white/20'}`}>
-        <span className={`block w-3 h-3 rounded-full bg-white transition-transform ${checked ? 'translate-x-4' : ''}`} />
-      </span>
+      <SwitchTrack checked={checked} />
       {label}
     </button>
+  );
+}
+
+/** A menu row with an on/off switch at its end. */
+function MenuSwitch({ icon, label, checked, onChange }: { icon: IconName; label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="w-full px-4 py-3 flex items-center gap-2 hover:bg-white/5"
+    >
+      <Icon name={icon} className="text-[18px] text-white/60" />
+      <span className="flex-1 text-left">{label}</span>
+      <SwitchTrack checked={checked} />
+    </button>
+  );
+}
+
+function SwitchTrack({ checked }: { checked: boolean }) {
+  return (
+    <span className={`w-8 h-4 rounded-full p-0.5 transition-colors ${checked ? 'bg-primary' : 'bg-white/20'}`}>
+      <span className={`block w-3 h-3 rounded-full bg-white transition-transform ${checked ? 'translate-x-4' : ''}`} />
+    </span>
   );
 }
 
