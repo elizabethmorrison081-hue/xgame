@@ -32,9 +32,12 @@ type RewardsState = {
 };
 
 const iconOf = (name: string): IconName => ((ICON_NAMES as readonly string[]).includes(name) ? (name as IconName) : 'task_alt');
+/** "2 GHS", "2.50 GHS". */
+const ghs = (value: number) => `${formatMoney(value).replace(/\.00$/, '')} GHS`;
 
 const fetchRewards = () => rpc<RewardsState>('rewards_state');
 
+/** The Free Money screen: daily check-in streak, daily tasks and the promo code box. */
 export function DailyRewards() {
   const { profile, setBalance } = useApp();
   const { data: state, error: loadError, reload: load } = useRemote(fetchRewards, Boolean(profile));
@@ -107,9 +110,8 @@ export function DailyRewards() {
       </div>
     ) : (
       <>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="h-44 rounded-lg bg-surface-container animate-pulse" />
-        ))}
+        <div className="h-48 rounded-lg bg-surface-container animate-pulse" />
+        <div className="h-56 rounded-lg bg-surface-container animate-pulse" />
       </>
     );
   }
@@ -119,51 +121,50 @@ export function DailyRewards() {
   const { streak, claimed_today: claimedToday } = state.check_in;
   const daysDone = claimedToday ? ((streak - 1) % days) + 1 : streak % days;
   const nextIndex = streak % days;
-  const tasks = state.tasks;
-  const available = tasks.filter((t) => t.available);
 
   return (
     <>
       {/* Daily check-in */}
-      <div className="rounded-lg bg-surface-container p-space-lg space-y-space-md shadow-lg">
+      <section className="rounded-lg bg-surface-container p-space-md flex flex-col gap-space-md">
         <div className="flex items-center justify-between">
           <div>
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">
-              Daily Check-in
-            </span>
-            <h2 className="font-headline-md text-headline-md text-on-surface">
-              {daysDone} of {days} Days Streak
-            </h2>
+            <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Daily check-in</h2>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              {daysDone} of {days} days · miss a day and it starts again
+            </p>
           </div>
-          <span className="px-2 py-0.5 rounded-full bg-tertiary-container/30 text-tertiary font-label-sm text-label-sm flex items-center gap-1">
-            <Icon name="local_fire_department" className="text-[14px]" />
-            {streak} total
-          </span>
+          {streak > 0 && (
+            <span className="shrink-0 px-2 py-0.5 rounded-full bg-tertiary-container/25 text-tertiary font-label-sm text-label-sm flex items-center gap-1">
+              <Icon name="local_fire_department" className="text-[14px]" />
+              {streak}
+            </span>
+          )}
         </div>
 
         <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${days}, minmax(0, 1fr))` }}>
           {rewards.map((reward, i) => {
             const done = i < daysDone;
             const next = !claimedToday && i === nextIndex;
-            const last = i === days - 1;
+            const bonus = i === days - 1;
             return (
               <div
                 key={i}
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-2 transition-all ${
+                className={`flex flex-col items-center gap-0.5 rounded-lg py-2 ${
                   done
                     ? 'bg-primary/15 text-primary'
                     : next
-                      ? 'bg-secondary-container text-on-secondary-container shadow-[0_4px_14px_rgba(234,240,255,0.18)]'
-                      : 'bg-surface-container-high text-on-surface-variant'
-                }${last && !done && !next ? ' ring-1 ring-tertiary/50' : ''}`}
+                      ? 'bg-secondary-container text-on-secondary-container'
+                      : bonus
+                        ? 'bg-surface-container-high text-tertiary'
+                        : 'bg-surface-container-high text-on-surface-variant'
+                }`}
               >
                 <span className="font-label-sm text-[9px] uppercase">Day {i + 1}</span>
-                <Icon
-                  name={done ? 'check_circle' : last ? 'redeem' : 'monetization_on'}
-                  className={`text-[18px]${last && !done && !next ? ' text-tertiary' : ''}`}
-                  filled={done}
-                />
-                <span className="font-label-md text-label-md font-bold">{reward}</span>
+                {done ? (
+                  <Icon name="check" className="text-[18px] leading-5" />
+                ) : (
+                  <span className="font-label-md text-label-md font-bold leading-5">{reward}</span>
+                )}
               </div>
             );
           })}
@@ -175,114 +176,44 @@ export function DailyRewards() {
           disabled={claimedToday || busy === 'check-in'}
           className={
             claimedToday
-              ? 'w-full h-12 rounded-full bg-surface-container-highest text-on-surface-variant font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 cursor-not-allowed opacity-75'
-              : 'w-full h-12 rounded-full bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(163,230,53,0.35)] active:scale-95 transition-all disabled:opacity-70'
+              ? 'w-full h-12 rounded-full bg-surface-container-highest text-on-surface-variant font-label-lg text-label-lg font-bold cursor-not-allowed'
+              : 'w-full h-12 rounded-full bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-70'
           }
         >
-          <Icon
-            name={claimedToday ? 'schedule' : busy === 'check-in' ? 'progress_activity' : 'card_giftcard'}
-            className={`text-[20px]${busy === 'check-in' ? ' animate-spin' : ''}`}
-          />
-          <span>
-            {claimedToday ? 'Come back tomorrow' : `Claim Day ${nextIndex + 1}: ${rewards[nextIndex] ?? 0} GHS`}
-          </span>
+          {claimedToday ? (
+            'Come back tomorrow'
+          ) : (
+            <>
+              {busy === 'check-in' && <Icon name="progress_activity" className="text-[20px] animate-spin" />}
+              {`Claim ${ghs(rewards[nextIndex] ?? 0)}`}
+            </>
+          )}
         </button>
-        <p className="font-body-sm text-body-sm text-on-surface-variant text-center">
-          Miss a day and the streak starts again from Day 1.
-        </p>
-      </div>
+      </section>
 
       {/* Daily tasks */}
-      <div className="rounded-lg bg-surface-container overflow-hidden shadow-lg">
-        <div className="p-space-md bg-surface-container-high flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <Icon name="task_alt" className="text-[20px] text-primary" />
-            <h2 className="font-headline-md text-headline-md text-on-surface">Daily Tasks</h2>
-          </div>
-          <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm text-label-sm">
-            Resets at midnight
-          </span>
+      <section className="rounded-lg bg-surface-container">
+        <div className="flex items-center justify-between px-space-md pt-space-md pb-space-xs">
+          <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Daily tasks</h2>
+          <span className="font-label-sm text-label-sm text-on-surface-variant">Resets at midnight</span>
         </div>
-        <div>
-          {tasks.map((task, i) => {
-            const complete = task.progress >= task.goal;
-            const pct = Math.min(100, (task.progress / task.goal) * 100);
-            return (
-              <div key={task.id} className={`p-space-md flex items-center gap-space-sm${i % 2 ? ' bg-surface-container-low/40' : ''}`}>
-                <div className="w-10 h-10 rounded-full bg-surface-container-highest text-secondary flex items-center justify-center shrink-0 shadow-inner">
-                  <Icon name={iconOf(task.icon)} className="text-[20px]" />
-                </div>
-                <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-label-lg text-label-lg text-on-surface font-semibold truncate">{task.title}</span>
-                    <span className="font-label-md text-label-md text-primary font-bold shrink-0">
-                      +{formatMoney(num(task.reward)).replace(/\.00$/, '')} GHS
-                    </span>
-                  </div>
-                  <span className="font-body-sm text-body-sm text-on-surface-variant truncate">{task.detail}</span>
-                  {task.available && (
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
-                      </div>
-                      <span className="font-label-sm text-label-sm text-on-surface-variant tabular-nums">
-                        {Math.min(task.progress, task.goal)}/{task.goal}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                {!task.available ? (
-                  <span className="shrink-0 h-8 px-3 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm font-bold flex items-center gap-1">
-                    <Icon name="lock" className="text-[14px]" />
-                    Soon
-                  </span>
-                ) : task.claimed ? (
-                  <span className="shrink-0 h-8 px-3 rounded-full bg-primary/15 text-primary font-label-sm text-label-sm font-bold flex items-center gap-1">
-                    <Icon name="check" className="text-[14px]" />
-                    Done
-                  </span>
-                ) : complete ? (
-                  <button
-                    type="button"
-                    onClick={() => claimTask(task)}
-                    disabled={busy === task.id}
-                    className="shrink-0 h-8 px-3 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-bold shadow-[0_2px_10px_rgba(163,230,53,0.3)] active:scale-95 transition-all disabled:opacity-70"
-                  >
-                    {busy === task.id ? '…' : 'Claim'}
-                  </button>
-                ) : (
-                  <Link
-                    href={task.href ?? '/games'}
-                    className="shrink-0 h-8 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center gap-0.5 active:scale-95 transition-all"
-                  >
-                    Go
-                    <Icon name="chevron_right" className="text-[14px]" />
-                  </Link>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
+        <ul className="divide-y divide-white/5">
+          {state.tasks.map((task) => (
+            <TaskRow key={task.id} task={task} busy={busy === task.id} onClaim={() => void claimTask(task)} />
+          ))}
+        </ul>
+      </section>
 
       {/* Promo code */}
-      <div className="rounded-lg bg-surface-container p-space-lg space-y-space-sm shadow-lg">
-        <div className="flex items-center justify-between">
-          <h2 className="font-headline-md text-headline-md text-on-surface">Promo Code</h2>
-          <span className="px-2 py-0.5 rounded-full bg-surface-container-highest text-secondary font-label-sm text-label-sm">
-            Instant credit
-          </span>
-        </div>
+      <section className="rounded-lg bg-surface-container p-space-md flex flex-col gap-space-xs">
+        <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Promo code</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void redeem();
           }}
-          className="flex items-center rounded-lg bg-surface-container-lowest p-1.5 shadow-inner"
+          className="flex items-center gap-space-xs"
         >
-          <div className="px-2 text-on-surface-variant flex items-center">
-            <Icon name="confirmation_number" className="text-[18px]" />
-          </div>
           <input
             type="text"
             value={code}
@@ -290,45 +221,21 @@ export function DailyRewards() {
               setCode(e.target.value);
               setCodeError('');
             }}
-            placeholder="Enter a promo code"
+            placeholder="Enter a code"
             aria-label="Promo code"
             maxLength={32}
-            className="w-full bg-transparent text-on-surface font-label-lg text-label-lg tracking-wider uppercase placeholder:normal-case placeholder:tracking-normal placeholder:font-normal placeholder:text-on-surface-variant/60 outline-none"
+            className="min-w-0 flex-1 h-11 rounded-full bg-surface-container-lowest px-space-md text-on-surface font-label-lg text-label-lg tracking-wider uppercase placeholder:normal-case placeholder:tracking-normal placeholder:font-normal placeholder:text-on-surface-variant/60 outline-none"
           />
           <button
             type="submit"
-            disabled={busy === 'promo'}
-            className="shrink-0 h-9 px-4 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold active:scale-95 transition-all shadow-[0_2px_10px_rgba(234,240,255,0.18)] disabled:opacity-70"
+            disabled={busy === 'promo' || !code.trim()}
+            className="shrink-0 h-11 px-space-md rounded-full bg-secondary-container text-on-secondary-container font-label-md text-label-md font-bold active:scale-95 transition-all disabled:opacity-50"
           >
             {busy === 'promo' ? '…' : 'Redeem'}
           </button>
         </form>
         {codeError && <p className="font-body-sm text-body-sm text-error">{codeError}</p>}
-        <p className="font-body-sm text-body-sm text-on-surface-variant">
-          Codes are posted on our channels during promos. Each code works once per account.
-        </p>
-      </div>
-
-      {/* Today summary */}
-      <div className="grid grid-cols-3 gap-space-xs">
-        <div className="rounded-lg bg-surface-container p-space-sm flex flex-col justify-between shadow-md">
-          <span className="font-label-sm text-label-sm text-on-surface-variant">Earned Today</span>
-          <span className="mt-1 font-headline-md text-headline-md text-primary">{formatMoney(num(state.earned_today))}</span>
-          <span className="font-label-sm text-label-sm text-on-surface-variant">GHS</span>
-        </div>
-        <div className="rounded-lg bg-surface-container p-space-sm flex flex-col justify-between shadow-md">
-          <span className="font-label-sm text-label-sm text-on-surface-variant">Tasks Done</span>
-          <span className="mt-1 font-headline-md text-headline-md text-secondary">
-            {available.filter((t) => t.claimed).length}/{available.length}
-          </span>
-          <span className="font-label-sm text-label-sm text-on-surface-variant">today</span>
-        </div>
-        <div className="rounded-lg bg-surface-container p-space-sm flex flex-col justify-between shadow-md">
-          <span className="font-label-sm text-label-sm text-on-surface-variant">Codes Used</span>
-          <span className="mt-1 font-headline-md text-headline-md text-tertiary">{state.codes_used}</span>
-          <span className="font-label-sm text-label-sm text-on-surface-variant">all time</span>
-        </div>
-      </div>
+      </section>
 
       <div
         role="status"
@@ -339,5 +246,49 @@ export function DailyRewards() {
         <span>{toast.message}</span>
       </div>
     </>
+  );
+}
+
+function TaskRow({ task, busy, onClaim }: { task: Task; busy: boolean; onClaim: () => void }) {
+  const complete = task.progress >= task.goal;
+  const showProgress = task.available && !task.claimed && task.goal > 1;
+  return (
+    <li className="px-space-md py-space-sm flex items-center gap-space-sm">
+      <Icon name={iconOf(task.icon)} className="text-[20px] text-secondary shrink-0" />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="font-label-lg text-label-lg text-on-surface font-semibold truncate">{task.title}</span>
+          <span className="font-label-md text-label-md text-primary font-bold shrink-0">+{ghs(num(task.reward))}</span>
+        </div>
+        <p className="font-body-sm text-body-sm text-on-surface-variant truncate">
+          {task.detail}
+          {showProgress && ` · ${Math.min(task.progress, task.goal)}/${task.goal}`}
+        </p>
+      </div>
+      {!task.available ? (
+        <span className="shrink-0 font-label-sm text-label-sm text-on-surface-variant">Soon</span>
+      ) : task.claimed ? (
+        <span className="shrink-0 flex">
+          <Icon name="check_circle" className="text-[22px] text-primary" filled />
+          <span className="sr-only">Done</span>
+        </span>
+      ) : complete ? (
+        <button
+          type="button"
+          onClick={onClaim}
+          disabled={busy}
+          className="shrink-0 h-8 px-3 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-bold active:scale-95 transition-all disabled:opacity-70"
+        >
+          {busy ? '…' : 'Claim'}
+        </button>
+      ) : (
+        <Link
+          href={task.href ?? '/games'}
+          className="shrink-0 h-8 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center active:scale-95 transition-all"
+        >
+          Go
+        </Link>
+      )}
+    </li>
   );
 }

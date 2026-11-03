@@ -1,48 +1,36 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
 import type { IconName } from '@/components/icon-names';
 
-function shareTargets(code: string, link: string): { label: string; icon: IconName; bubbleClassName: string; url: string }[] {
-  return [
-    {
-      label: 'WhatsApp',
-      icon: 'chat',
-      bubbleClassName: 'bg-primary-container/20 text-primary',
-      url: `https://api.whatsapp.com/send?text=${encodeURIComponent(`Join me on XGAME with my invite code ${code}: ${link}`)}`,
-    },
-    {
-      label: 'Telegram',
-      icon: 'send',
-      bubbleClassName: 'bg-secondary-container/20 text-secondary',
-      url: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(
-        `Play quick games and earn daily rewards on XGAME. My invite code: ${code}`,
-      )}`,
-    },
-    {
-      label: 'X / Twitter',
-      icon: 'share',
-      bubbleClassName: 'bg-surface-container-highest text-on-surface',
-      url: `https://twitter.com/intent/tweet?text=${encodeURIComponent(`Join me on XGAME! Use my invite code ${code}: ${link}`)}`,
-    },
-    {
-      label: 'Facebook',
-      icon: 'public',
-      bubbleClassName: 'bg-secondary-container/20 text-secondary-fixed',
-      url: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}`,
-    },
-  ];
+/** Copies text, falling back to a hidden text box where the Clipboard API is missing or blocked. */
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const box = document.createElement('textarea');
+    box.value = text;
+    box.setAttribute('readonly', '');
+    box.style.position = 'fixed';
+    box.style.opacity = '0';
+    document.body.appendChild(box);
+    box.select();
+    document.execCommand('copy');
+    box.remove();
+  }
 }
 
-/** The player's referral link, code and share shortcuts, with a "copied" toast. */
-export function ReferralHub({ code }: { code: string; bonus: number }) {
+/** The player's invite code and the quickest ways to share it, with a "copied" toast. */
+export function ReferralHub({ code }: { code: string }) {
   // The link opens this site's sign-up page with the invite code filled in.
   const link = `${typeof window === 'undefined' ? '' : window.location.origin}/signup?ref=${encodeURIComponent(code)}`;
-  const targets = shareTargets(code, link);
+  const message = `Join me on XGAME with my invite code ${code}: ${link}`;
+  // The phone's own share menu (every app), where the browser has one. (This card only renders in
+  // the browser, once the team has loaded.)
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   // A fresh object per copy restarts the hide timer; the message stays put while the toast fades out.
-  const [toast, setToast] = useState({ message: 'Copied to clipboard!', visible: false });
-  const linkInput = useRef<HTMLInputElement>(null);
+  const [toast, setToast] = useState({ message: '', visible: false });
 
   useEffect(() => {
     if (!toast.visible) return;
@@ -50,108 +38,55 @@ export function ReferralHub({ code }: { code: string; bonus: number }) {
     return () => clearTimeout(id);
   }, [toast]);
 
-  const showToast = (message: string) => setToast({ message, visible: true });
+  const showToast = (text: string) => setToast({ message: text, visible: true });
+  const open = (url: string) => window.open(url, '_blank', 'noopener');
 
-  function copyLink() {
-    if (!navigator.clipboard) {
-      linkInput.current?.select();
-      document.execCommand('copy');
-      showToast('Referral link copied!');
-      return;
-    }
-    navigator.clipboard
-      .writeText(link)
-      .then(() => showToast('Referral link copied!'))
-      .catch(() => {
-        linkInput.current?.select();
-        document.execCommand('copy');
-        showToast('Referral link copied!');
-      });
-  }
-
-  function copyCode() {
-    navigator.clipboard
-      ?.writeText(code)
-      .then(() => showToast(`Code ${code} copied!`))
-      .catch(() => {});
+  const actions: { label: string; icon: IconName; onClick: () => void }[] = [
+    { label: 'WhatsApp', icon: 'chat', onClick: () => open(`https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`) },
+    {
+      label: 'Telegram',
+      icon: 'send',
+      onClick: () => open(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Join me on XGAME with my invite code ${code}`)}`),
+    },
+    { label: 'Copy link', icon: 'link', onClick: () => void copyText(link).then(() => showToast('Invite link copied')) },
+  ];
+  if (canShare) {
+    actions.push({
+      label: 'More',
+      icon: 'share',
+      onClick: () => void navigator.share({ title: 'XGAME', text: message, url: link }).catch(() => {}),
+    });
   }
 
   return (
     <>
-      <div className="rounded-lg bg-surface-container p-space-lg space-y-space-md shadow-lg">
-        <div className="flex items-center justify-between">
-          <h2 className="font-headline-md text-headline-md text-on-surface">Referral Hub</h2>
-          <span className="px-2 py-0.5 rounded-full bg-surface-container-highest text-secondary font-label-sm text-label-sm">
-            Instant Share
-          </span>
+      <section className="rounded-lg bg-surface-container p-space-md flex flex-col gap-space-sm">
+        <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Your invite code</h2>
+        <div className="flex items-center justify-between gap-space-sm rounded-lg bg-surface-container-lowest pl-space-md pr-1.5 h-12">
+          <span className="font-label-lg text-label-lg tracking-widest text-primary font-mono font-extrabold truncate">{code}</span>
+          <button
+            type="button"
+            onClick={() => void copyText(code).then(() => showToast(`Code ${code} copied`))}
+            className="shrink-0 h-9 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center gap-1 active:scale-95 transition-all"
+          >
+            <Icon name="content_copy" className="text-[16px]" />
+            Copy
+          </button>
         </div>
-        <div className="space-y-space-sm">
-          <div className="space-y-1">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-              Your Unique Referral Link
-            </span>
-            <div className="flex items-center rounded-lg bg-surface-container-lowest p-1.5 shadow-inner">
-              <div className="px-2 text-on-surface-variant flex items-center">
-                <Icon name="link" className="text-[18px]" />
-              </div>
-              <input
-                ref={linkInput}
-                type="text"
-                readOnly
-                aria-label="Your unique referral link"
-                value={link}
-                className="w-full bg-transparent text-on-surface font-body-sm text-body-sm outline-none select-all truncate"
-              />
-              <button
-                type="button"
-                onClick={copyLink}
-                className="shrink-0 h-9 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center gap-1 active:scale-95 transition-all shadow-[0_2px_10px_rgba(234,240,255,0.18)]"
-              >
-                <Icon name="content_copy" className="text-[16px]" />
-                <span>Copy</span>
-              </button>
-            </div>
-          </div>
-          <div className="space-y-1">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-              Referral Code
-            </span>
-            <div className="flex items-center justify-between rounded-lg bg-surface-container-lowest px-space-md py-2.5">
-              <span className="font-label-lg text-label-lg tracking-widest text-primary font-mono font-extrabold">{code}</span>
-              <button
-                type="button"
-                onClick={copyCode}
-                className="flex items-center gap-1 font-label-sm text-label-sm font-bold text-secondary hover:text-on-surface transition-colors"
-              >
-                <Icon name="copy_all" className="text-[16px]" />
-                <span>Copy Code</span>
-              </button>
-            </div>
-          </div>
+        <div className="grid gap-space-xs" style={{ gridTemplateColumns: `repeat(${actions.length}, minmax(0, 1fr))` }}>
+          {actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              onClick={action.onClick}
+              className="flex flex-col items-center gap-1 py-2 rounded-lg bg-surface-container-low text-on-surface hover:bg-surface-container-highest active:scale-95 transition-all"
+            >
+              <Icon name={action.icon} className="text-[20px] text-secondary" />
+              <span className="font-label-sm text-label-sm font-semibold">{action.label}</span>
+            </button>
+          ))}
         </div>
-        <div className="space-y-space-xs pt-space-xs">
-          <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">
-            Share Instantly with Friends
-          </span>
-          <div className="grid grid-cols-4 gap-space-xs">
-            {targets.map((target) => (
-              <button
-                key={target.label}
-                type="button"
-                onClick={() => window.open(target.url, '_blank', 'noopener')}
-                className="flex flex-col items-center justify-center p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-highest transition-all group active:scale-95 shadow-sm"
-              >
-                <div
-                  className={`w-10 h-10 rounded-full ${target.bubbleClassName} flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform`}
-                >
-                  <Icon name={target.icon} className="text-[22px]" />
-                </div>
-                <span className="mt-1 font-label-sm text-label-sm text-on-surface font-semibold">{target.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+      </section>
 
       <div
         role="status"

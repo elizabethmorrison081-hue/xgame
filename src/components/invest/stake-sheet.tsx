@@ -10,19 +10,14 @@ import { termProfit, type Pool } from './types';
 
 type StakeSheetProps = {
   pool: Pool;
-  /** Amount to start with (GHS), e.g. from the ROI calculator. */
-  initialAmount?: number;
   onClose: () => void;
   onStaked: (message: string) => void;
 };
 
 /** Bottom sheet to stake into a pool. Mount it with a fresh `key` each time it opens. */
-export function StakeSheet({ pool, initialAmount, onClose, onStaked }: StakeSheetProps) {
+export function StakeSheet({ pool, onClose, onStaked }: StakeSheetProps) {
   const { balance, setBalance, fx } = useWallet();
-  const [amount, setAmount] = useState(() => {
-    const start = initialAmount && initialAmount >= num(pool.min_stake) ? initialAmount : num(pool.min_stake);
-    return String(Math.round(start * 100) / 100);
-  });
+  const [amount, setAmount] = useState(() => String(Math.round(num(pool.min_stake) * 100) / 100));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
