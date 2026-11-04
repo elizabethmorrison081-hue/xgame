@@ -5,13 +5,23 @@ import { useState, type FormEvent } from 'react';
 import { Icon } from '@/components/icon';
 import { collectDevicePayload, verifyDevice } from '@/lib/device/verify';
 import { friendlyMessage } from '@/lib/errors';
-import { countryName, dialCode, parseMobile } from '@/lib/phone';
+import { countryName, dialCode, isCountryCode, parseMobile } from '@/lib/phone';
 import { createClient } from '@/utils/supabase/client';
 import { CountryHint } from './country-hint';
 import { FormError, PasswordField, PhoneField, SubmitButton, TextField } from './fields';
 import { useCountry } from './use-country';
 
 const REFERRAL = /^[A-Za-z0-9-]{3,32}$/;
+
+type SignupReply = { ok?: boolean; reason?: string; email?: string; phoneCountry?: string; connectsFrom?: string };
+
+/** Why the server refused, naming both countries when the number is from another country. */
+function refusal({ reason, phoneCountry, connectsFrom }: SignupReply) {
+  if (reason === 'country_mismatch' && isCountryCode(phoneCountry) && isCountryCode(connectsFrom)) {
+    return `This number is from ${countryName(phoneCountry)}, but you're connecting from ${countryName(connectsFrom)}. Use a number from the country you're in, or turn off your VPN or proxy.`;
+  }
+  return friendlyMessage(reason ?? 'server_error');
+}
 
 export function SignupForm() {
   const router = useRouter();
@@ -64,8 +74,8 @@ export function SignupForm() {
           device,
         }),
       });
-      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string; email?: string };
-      if (!res.ok || !body.ok || !body.email) return setError(friendlyMessage(body.reason ?? 'server_error'));
+      const body = (await res.json().catch(() => ({}))) as SignupReply;
+      if (!res.ok || !body.ok || !body.email) return setError(refusal(body));
 
       setBusy('Signing you in…');
       const supabase = createClient();

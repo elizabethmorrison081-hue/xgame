@@ -32,6 +32,7 @@ const LABELS: Record<string, string> = {
   game_limits: 'Game stakes',
   support_contacts: 'Support contacts',
   signup_max_per_ip_per_day: 'Sign-ups per network',
+  signup_country_match: 'Phone country check',
   platform_timezone: 'Time zone',
 };
 
@@ -114,7 +115,7 @@ export function SettingsPanel() {
       <RewardSettings key={stamp(['check_in_rewards', 'referral_target', 'referral_bonus'])} {...props('rewards')} />
       <GameSettings key={stamp(['game_limits'])} {...props('games')} />
       <SupportSettings key={stamp(['support_contacts'])} {...props('support')} />
-      <SecuritySettings key={stamp(['signup_max_per_ip_per_day', 'platform_timezone'])} {...props('security')} />
+      <SecuritySettings key={stamp(['signup_country_match', 'signup_max_per_ip_per_day', 'platform_timezone'])} {...props('security')} />
       <p className="font-body-sm text-body-sm text-on-surface-variant/70 text-center">
         Changes apply on the server at once. Players see them the next time they open the app.
       </p>
@@ -498,6 +499,7 @@ function SupportSettings({ s, saved, onSaved }: GroupProps) {
 function SecuritySettings({ s, saved, onSaved }: GroupProps) {
   const [perIp, setPerIp] = useState(text(s.signup_max_per_ip_per_day));
   const [zone, setZone] = useState(text(s.platform_timezone));
+  const [sameCountry, setSameCountry] = useState(s.signup_country_match === true);
   const { busy, error, save } = useSave(s, onSaved);
   return (
     <Group
@@ -509,11 +511,18 @@ function SecuritySettings({ s, saved, onSaved }: GroupProps) {
       saved={saved}
       onSave={() =>
         save([
+          ['signup_country_match', sameCountry],
           ['signup_max_per_ip_per_day', parse(perIp)],
           ['platform_timezone', zone.trim()],
         ])
       }
     >
+      <Switch
+        label="Phone number must match location"
+        hint="Refuse a sign-up when the phone number is from another country than the one it connects from (a VPN, a proxy or a foreign SIM). Sign-ups that can't be located are let through. Refusals show in the Devices tab."
+        checked={sameCountry}
+        onChange={setSameCountry}
+      />
       <div className="grid grid-cols-2 gap-space-xs">
         <Field label="Sign-ups per network a day" hint="New accounts allowed from one internet connection each day.">
           <Num value={perIp} onChange={setPerIp} step="1" />

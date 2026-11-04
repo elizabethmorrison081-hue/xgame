@@ -87,6 +87,11 @@ lookup is retried.
 - It is stored with every sign-up and login (`device_events.components.ipCountry`). Admin > Players
   shows where each player connects from, flags a phone number from another country, and points out a
   device whose clock is set to another country's time (a VPN, a proxy or a time zone changer).
+- **Phone number must match location** (Admin > Settings > Security and time, off by default):
+  refuses a sign-up whose phone number is from another country than the one it connects from, e.g.
+  on a VPN or with a foreign SIM (`signup_country_match`, checked in `device_reserve_signup`). The
+  form names both countries, and refused attempts are listed in Admin > Devices. A sign-up the server
+  can't locate is let through, and logins are never refused for this.
 
 On Vercel only Vercel's own country header is trusted. Elsewhere, set `CLIENT_COUNTRY_HEADER` to the
 header your host sets (e.g. `cf-ipcountry` behind Cloudflare), since visitors can send the others.
@@ -124,7 +129,7 @@ switch on once `support_contacts` is filled in.
 - `npm run dev`, `npm run build`, `npm run start`, `npm run lint`
 - `npm run test:db`: runs the migration in an in-process Postgres and checks sign-up and device
   rules, RLS, the ledger, games, rewards, referrals, payments, staking, the admin dashboard and the
-  game list (61 checks).
+  game list (62 checks).
 - `npm run test:sms`: reads real MTN, Telecel and AT payment SMS. `npm run test:geo`: how a
   visitor's country is read from headers and addresses (add `-- --live` to ask the lookup services).
 - `npm run fonts`: re-downloads the icon font after adding a name to `src/components/icon-names.ts`.

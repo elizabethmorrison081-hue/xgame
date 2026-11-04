@@ -14,6 +14,8 @@
 --    and bonus money has to be played before it can be withdrawn.
 -- 4. Functions for the admin dashboard: overview, deposits, withdrawals, SMS log, users,
 --    wallet adjustments, settings, promo codes, pools and device blocks.
+-- 5. An optional sign-up rule (signup_country_match, off by default): the phone number must
+--    be from the country the visitor connects from, as the server works it out.
 --
 -- Run once in the Supabase SQL Editor after the earlier migrations. Safe to run again.
 -- =============================================================================
@@ -32,7 +34,9 @@ insert into public.app_settings (key, value, is_public, description) values
   ('withdraw_hours', '{"start": 9, "end": 18}', true,
     'Hours (platform time zone, 24-hour clock) when withdrawals can be requested: from start until end. 0 and 24 = any time.'),
   ('bonus_wagering', '1', true,
-    'Bonus money (check-ins, tasks, promo codes, referral bonuses) must be bet this many times over before it can be withdrawn. 0 = bonuses can be withdrawn straight away.')
+    'Bonus money (check-ins, tasks, promo codes, referral bonuses) must be bet this many times over before it can be withdrawn. 0 = bonuses can be withdrawn straight away.'),
+  ('signup_country_match', 'false', false,
+    'true: refuse a sign-up when the phone number is from another country than the one the visitor connects from (worked out by the server from their internet address), e.g. on a VPN or with a foreign SIM. Sign-ups the server cannot place are let through.')
 on conflict (key) do nothing;
 
 -- =============================================================================
@@ -205,6 +209,15 @@ begin
   -- The same device on the same network as another account.
   if v_reason is null and public.device_seen_on_network(null, v_ip_key, p_fp_full, p_fp_hardware, v_sig, v_hw, null) then
     v_reason := 'device_taken';
+  end if;
+
+  -- With signup_country_match on, the phone number must be from the country they connect
+  -- from. The server adds both countries (src/app/api/auth/signup); an attempt it couldn't
+  -- place is let through.
+  if v_reason is null and public.setting('signup_country_match') = 'true'::jsonb
+     and p_components ->> 'phoneCountry' ~ '^[A-Z]{2}$' and p_components ->> 'ipCountry' ~ '^[A-Z]{2}$'
+     and p_components ->> 'phoneCountry' <> p_components ->> 'ipCountry' then
+    v_reason := 'country_mismatch';
   end if;
 
   if v_reason is null and v_ip_key is not null and (
@@ -1332,7 +1345,7 @@ begin
               and (p_value ->> 'end')::numeric = floor((p_value ->> 'end')::numeric)
               and (p_value ->> 'start')::int >= 0 and (p_value ->> 'start')::int < (p_value ->> 'end')::int
               and (p_value ->> 'end')::int <= 24;
-    when 'withdraw_requires_deposit' then
+    when 'withdraw_requires_deposit', 'signup_country_match' then
       v_ok := jsonb_typeof(p_value) = 'boolean';
     when 'deposit_methods' then
       v_ok := jsonb_typeof(p_value -> 'momo') = 'boolean' and jsonb_typeof(p_value -> 'crypto') = 'boolean';
@@ -1476,7 +1489,8 @@ begin
 end;
 $$;
 
--- Recent sign-ups and logins the device checks refused, with the account that holds the device.
+-- Recent sign-ups and logins refused because the device belongs to another account (with
+-- that account), and sign-ups refused for a phone number from another country.
 create or replace function public.admin_device_blocks(p_limit int default 50) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -1488,17 +1502,19 @@ begin
             'id', e.id, 'event', e.event, 'reason', e.reason, 'created_at', e.created_at, 'ip', host(e.ip),
             'browser', e.components ->> 'browser', 'os', e.components ->> 'os', 'screen', e.components -> 'screen',
             'country', e.components ->> 'ipCountry',
+            'phone_country', e.components ->> 'phoneCountry',
             'user', (select jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone)
                        from public.profiles p where p.id = e.user_id),
-            'holder', (select jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone)
-                         from public.device_claims c join public.profiles p on p.id = c.user_id
-                        where c.key in ('sig:' || e.sig, 'fp:' || e.fp_full) or c.key = any (
-                          select 'did:' || lower(d) from unnest(e.device_ids) d)
-                        order by c.created_at limit 1),
+            'holder', case when e.reason = 'device_taken' then (
+                        select jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone)
+                          from public.device_claims c join public.profiles p on p.id = c.user_id
+                         where c.key in ('sig:' || e.sig, 'fp:' || e.fp_full) or c.key = any (
+                           select 'did:' || lower(d) from unnest(e.device_ids) d)
+                         order by c.created_at limit 1) end,
             'allowed', exists (select 1 from public.device_allow a where a.key in ('sig:' || e.sig, 'fp:' || e.fp_full))
           ) as row
           from public.device_events e
-         where e.event in ('signup_blocked', 'login_blocked') and e.reason = 'device_taken'
+         where e.event in ('signup_blocked', 'login_blocked') and e.reason in ('device_taken', 'country_mismatch')
          order by e.created_at desc
          limit least(greatest(coalesce(p_limit, 50), 1), 200)
       ) x), '[]'::jsonb);

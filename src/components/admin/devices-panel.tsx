@@ -31,7 +31,10 @@ type Block = {
   screen: number[] | null;
   /** Where the attempt came from (the server's lookup of the address). */
   country: string | null;
+  /** The phone number's country, on sign-ups. */
+  phone_country: string | null;
   user: PersonRef | null;
+  /** The account the device belongs to (device_taken only). */
   holder: PersonRef | null;
   allowed: boolean;
 };
@@ -86,7 +89,7 @@ export function DevicesPanel({ onOpenPlayer }: { onOpenPlayer: (id: string) => v
       {!blocks.data ? (
         <Loading />
       ) : blocks.data.length === 0 ? (
-        <Empty text="No device has been refused yet." icon="verified_user" />
+        <Empty text="No sign-up or login has been refused yet." icon="verified_user" />
       ) : (
         blocks.data.map((b) => <BlockCard key={b.id} block={b} action={allowAction} onOpenPlayer={onOpenPlayer} />)
       )}
@@ -97,6 +100,26 @@ export function DevicesPanel({ onOpenPlayer }: { onOpenPlayer: (id: string) => v
 function BlockCard({ block: b, action, onOpenPlayer }: { block: Block; action: ReturnType<typeof useAction>; onOpenPlayer: (id: string) => void }) {
   const [note, setNote] = useState('');
   const device = [b.os, b.browser, b.screen ? b.screen.join('×') : null].filter(Boolean).join(' · ') || 'Unknown device';
+  if (b.reason === 'country_mismatch') {
+    return (
+      <Card>
+        <p className="font-label-lg text-label-lg text-on-surface font-semibold">Sign-up refused: phone from another country</p>
+        <p className="font-body-sm text-body-sm text-on-surface-variant">
+          {when(b.created_at)} · {ago(b.created_at)}
+          {b.ip ? ` · ${b.ip}` : ''}
+        </p>
+        <p className="font-body-sm text-body-sm text-on-surface-variant">{device}</p>
+        <div className="flex items-center justify-between gap-space-sm">
+          <span className="font-body-sm text-body-sm text-on-surface-variant shrink-0">Phone number from</span>
+          <span className="font-label-md text-label-md text-on-surface truncate">{place(b.phone_country) ?? 'Unknown'}</span>
+        </div>
+        <div className="flex items-center justify-between gap-space-sm">
+          <span className="font-body-sm text-body-sm text-on-surface-variant shrink-0">Connecting from</span>
+          <span className="font-label-md text-label-md text-on-surface truncate">{place(b.country) ?? 'Unknown'}</span>
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card>
       <div className="flex items-start justify-between gap-space-sm">

@@ -632,6 +632,26 @@ assert.equal(lv2.ok, true);
 ok('an admin can allow a refused device (e.g. two identical phones)');
 
 // ---------------------------------------------------------------------------
+console.log('\nPhone number from the country they connect from');
+// What /api/auth/signup adds to the device details: where the visitor connects from (the
+// server's lookup of the address) and the phone number's country.
+const onVpn = { ipCountry: 'GB', ipCountrySource: 'ip', phoneCountry: 'GH' };
+assert.equal((await rpc(admin, 'admin_settings')).find((s) => s.key === 'signup_country_match').value, false);
+const vpnOff = await signup({ name: 'Kojo Mensah', phone: '+233245560001', ip: '81.2.69.1', components: onVpn });
+assert.ok(vpnOff.id);
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'signup_country_match', p_value: '"on"' }), 'invalid_setting_value');
+await rpc(admin, 'admin_update_setting', { p_key: 'signup_country_match', p_value: 'true' });
+r = await signup({ name: 'Kojo Boateng', phone: '+233245560002', ip: '81.2.69.2', components: onVpn });
+assert.equal(r.blocked, 'country_mismatch');
+const atHome = await signup({ name: 'Kojo Asare', phone: '+233245560003', ip: '154.163.2.1', components: { ...onVpn, ipCountry: 'GH', ipCountrySource: 'header' } });
+const unplaced = await signup({ name: 'Kojo Owusu', phone: '+233245560004', ip: '154.163.2.2', components: { ...onVpn, ipCountry: null, ipCountrySource: null } });
+assert.ok(atHome.id && unplaced.id);
+const countryBlock = (await rpc(admin, 'admin_device_blocks', { p_limit: 10 })).find((b) => b.reason === 'country_mismatch');
+assert.deepEqual([countryBlock.event, countryBlock.country, countryBlock.phone_country, countryBlock.holder], ['signup_blocked', 'GB', 'GH', null]);
+await rpc(admin, 'admin_update_setting', { p_key: 'signup_country_match', p_value: 'false' });
+ok('phone country check (off by default): a number from another country than the connection is refused, one that can’t be located passes');
+
+// ---------------------------------------------------------------------------
 console.log('\nAdmin dashboard');
 await expectError(rpc(kwame, 'admin_overview'), 'forbidden');
 const ov = await rpc(admin, 'admin_overview');

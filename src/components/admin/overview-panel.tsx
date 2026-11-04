@@ -88,7 +88,7 @@ export function OverviewPanel({
           <Stat label="House result" value={formatMoney(houseToday)} unit="GHS" tone={houseToday < 0 ? 'bad' : 'good'} />
           <Stat label="New players" value={formatWhole(num(o.users_today))} />
           <Stat label="Bonuses paid" value={formatMoney(num(o.bonuses_today))} unit="GHS" />
-          <Stat label="Blocked sign-ups" value={formatWhole(num(o.blocked_today))} note="Devices already in use" onClick={() => onTab('devices')} />
+          <Stat label="Blocked sign-ups" value={formatWhole(num(o.blocked_today))} note="Device and country checks" onClick={() => onTab('devices')} />
         </div>
       </section>
 

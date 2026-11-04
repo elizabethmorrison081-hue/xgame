@@ -59,6 +59,8 @@ const MESSAGES: Record<string, string> = {
   device_not_verified: 'Still checking this device. Try again in a moment.',
   device_taken: 'This device is already linked to another XGAME account. Only one account is allowed per device.',
   network_limit: 'Too many accounts were created from this network today. Try again tomorrow or use another connection.',
+  country_mismatch:
+    "Sign up with a phone number from the country you're in. If you're using a VPN or proxy, turn it off and try again.",
   device_unidentified:
     "We couldn't recognise this device. Turn off strict privacy or anti-fingerprinting settings and try again.",
   automated: 'Automated browsers are not allowed.',

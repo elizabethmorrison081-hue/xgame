@@ -43,13 +43,16 @@ export async function POST(request: NextRequest) {
     return json({ ok: false, reason: 'server_not_configured' }, 503);
   }
 
+  const connectsFrom = await visitor;
   const deviceArgs = {
     p_device_ids: device.deviceIds,
     p_fp_full: device.fpFull,
     p_fp_hardware: device.fpHardware,
     p_ip: device.ip,
     p_user_agent: device.userAgent,
-    p_components: withVisitorCountry(device.components, await visitor),
+    // Kept with the device details. When the phone country check is on (Admin > Settings),
+    // the database refuses a number from another country than the one they connect from.
+    p_components: { ...withVisitorCountry(device.components, connectsFrom), phoneCountry: phone.country },
   };
 
   const reserved = await admin.rpc('device_reserve_signup', deviceArgs);
@@ -63,7 +66,12 @@ export async function POST(request: NextRequest) {
     console.error('device_reserve_signup', reserved.error);
     return json({ ok: false, reason: 'server_error' }, 500);
   }
-  if (!reserved.data?.ok) return json({ ok: false, reason: reserved.data?.reason ?? 'device_taken' }, 409);
+  if (!reserved.data?.ok) {
+    const reason: string = reserved.data?.reason ?? 'device_taken';
+    // The form names both countries: "This number is from …, but you're connecting from …".
+    const countries = reason === 'country_mismatch' ? { phoneCountry: phone.country, connectsFrom: connectsFrom.country } : {};
+    return json({ ok: false, reason, ...countries }, 409);
+  }
   const reservation: string = reserved.data.reservation;
 
   const email = phoneToAuthEmail(phone.e164);
