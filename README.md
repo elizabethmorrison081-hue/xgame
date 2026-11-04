@@ -109,8 +109,18 @@ ledger (`wallet_transactions`), and the wallet updates live in the app via Supab
   rejecting or cancelling refunds it. A completed deposit is required before the first withdrawal
   (`withdraw_requires_deposit`).
 - **Games** are settled in the database: Aviator rounds are shared by all players, with the crash
-  point hidden until the plane flies away; Red or Black draws from each player's own shuffled deck;
+  point hidden until the plane flies away; Red or Black draws each card from a freshly shuffled deck;
   Bottle Flip replays the player's swipe on the server.
+- **House edge**: each game keeps a set share of the stakes on average, the `edge` of each game
+  in `game_limits` (Admin > Settings > Game stakes, 0 to 25%). It's the same for every player and
+  stake, and players see the payouts.
+  - Aviator (default 3%): crash points are (1 − edge) / (1 − u), so any cash-out pays back
+    1 − edge on average.
+  - Red or Black (default 5%): a right guess pays 2 × (1 − edge), i.e. 1.9×.
+  - Bottle Flip (default 5%): an upright landing stays standing (1 − edge) ÷ 2 of the time and
+    tips over otherwise, so even a perfect flipper gets back at most 1 − edge. Staying up pays 2×.
+
+  Run `supabase/migrations/20261104120000_house_edge.sql` once to switch this on.
 - **Free Money**: daily check-in streak, daily tasks counted from real rounds, promo codes.
 - **My Team**: a referred friend qualifies after a deposit and one game round; every 10 qualified
   friends unlock the bonus.
@@ -129,7 +139,7 @@ switch on once `support_contacts` is filled in.
 - `npm run dev`, `npm run build`, `npm run start`, `npm run lint`
 - `npm run test:db`: runs the migration in an in-process Postgres and checks sign-up and device
   rules, RLS, the ledger, games, rewards, referrals, payments, staking, the admin dashboard and the
-  game list (62 checks).
+  game list, and each game's house edge (64 checks).
 - `npm run test:sms`: reads real MTN, Telecel and AT payment SMS. `npm run test:geo`: how a
   visitor's country is read from headers and addresses (add `-- --live` to ask the lookup services).
 - `npm run fonts`: re-downloads the icon font after adding a name to `src/components/icon-names.ts`.

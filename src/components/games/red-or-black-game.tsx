@@ -22,12 +22,15 @@ type PlayResult = {
   won: boolean;
   stake: number;
   payout: number;
+  /** What a right guess pays per unit staked. */
+  rate?: number;
   balance: number;
-  deck_left: number;
   stats: Stats;
 };
 
-const PAYOUT = 2;
+/** A right guess pays 2 x (1 - house edge), to the cent, as the server works it out. */
+const rateFor = (edge: number | null) => (edge === null ? 2 : Math.round(200 * (1 - edge)) / 100);
+const showRate = (rate: number) => String(Number(rate.toFixed(2)));
 const DEAL_MS = 350;
 const FLIP_MS = 750;
 
@@ -44,7 +47,9 @@ export function RedOrBlackGame() {
   const [fan, setFan] = useState<Card[]>([]);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [colors, setColors] = useState<Color[]>([]);
-  const [deckLeft, setDeckLeft] = useState(52);
+  // The payout the server last reported; until then, worked out from the settings.
+  const [serverRate, setServerRate] = useState<number | null>(null);
+  const rate = serverRate ?? rateFor(limits.edge);
   const [stats, setStats] = useState<Stats>({ played: 0, won: 0, streak: 0 });
   const [error, setError] = useState('');
   const [round, setRound] = useState(0);
@@ -64,14 +69,14 @@ export function RedOrBlackGame() {
     };
   }, []);
 
-  // The player's deck, recent colours and stats, kept on the server.
+  // The payout, recent colours and stats, kept on the server.
   useEffect(() => {
     if (!profile) return;
     let alive = true;
-    rpc<{ deck_left: number; recent: string[]; stats: Stats }>('rb_state').then(
+    rpc<{ rate?: number; recent: string[]; stats: Stats }>('rb_state').then(
       (state) => {
         if (!alive) return;
-        setDeckLeft(state.deck_left);
+        if (typeof state.rate === 'number') setServerRate(state.rate);
         setStats(state.stats);
         setColors(
           state.recent
@@ -138,7 +143,7 @@ export function RedOrBlackGame() {
       setOutcome({ won, amount: won ? num(result.payout) - num(result.stake) : num(result.stake), pick });
       setColors((c) => [colorOf(card), ...c].slice(0, 16));
       setStats(result.stats);
-      setDeckLeft(result.deck_left);
+      if (typeof result.rate === 'number') setServerRate(result.rate);
       setPhase('result');
     });
   }
@@ -184,7 +189,7 @@ export function RedOrBlackGame() {
             </div>
             <div className="flex flex-col">
               <span className="font-label-sm text-label-sm text-white/50 uppercase tracking-wider">Deck</span>
-              <span className="font-label-md text-label-md text-white font-bold">{deckLeft} cards left</span>
+              <span className="font-label-md text-label-md text-white font-bold">Shuffled every card</span>
             </div>
           </div>
           <div className="flex flex-wrap justify-end gap-1 max-w-[50%]" aria-label="Last colours drawn">
@@ -265,11 +270,11 @@ export function RedOrBlackGame() {
             </div>
             <div className="flex items-center justify-between font-label-md text-label-md">
               <span className="text-on-surface-variant">Pays</span>
-              <span className="text-primary font-bold">{PAYOUT}x</span>
+              <span className="text-primary font-bold">{showRate(rate)}x</span>
             </div>
             <div className="flex items-center justify-between font-label-md text-label-md">
               <span className="text-on-surface-variant">Possible win</span>
-              <span className="text-primary font-bold tabular-nums">{formatMoney(stake * PAYOUT)} GHS</span>
+              <span className="text-primary font-bold tabular-nums">{formatMoney(Math.round(stake * rate * 100) / 100)} GHS</span>
             </div>
           </div>
         </div>
@@ -307,11 +312,11 @@ export function RedOrBlackGame() {
         <ol className="list-decimal pl-5 font-body-sm text-body-sm text-on-surface-variant space-y-1">
           <li>Set your stake.</li>
           <li>Predict the colour of the next card: red (hearts, diamonds) or black (spades, clubs).</li>
-          <li>The card is turned over. Guess right and you win double your stake; guess wrong and you lose it.</li>
+          <li>The card is turned over. Guess right and you&apos;re paid {showRate(rate)}x your stake; guess wrong and you lose it.</li>
         </ol>
         <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
-          Your cards come from your own shuffled 52-card deck, kept and drawn on our server, and reshuffled when it runs
-          out.
+          Every card is drawn on our server from a freshly shuffled 52-card deck, so red and black are always an even
+          chance.
         </p>
       </section>
     </div>

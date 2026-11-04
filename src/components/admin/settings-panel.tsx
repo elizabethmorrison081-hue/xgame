@@ -445,29 +445,73 @@ function RewardSettings({ s, saved, onSaved }: GroupProps) {
   );
 }
 
+/** House edge as a percentage for the form: 0.05 -> "5". */
+const percent = (v: unknown) => text(Math.round(num(v) * 10000) / 100);
+/** A typed percentage as the stored fraction: "5" -> 0.05 (NaN when empty). */
+const fraction = (t: string) => Math.round(parse(t) * 100) / 10000;
+
 function GameSettings({ s, saved, onSaved }: GroupProps) {
   const limits = obj(s.game_limits);
   const [games, setGames] = useState(() =>
-    Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, { min: text(obj(v).min), max: text(obj(v).max) }])),
+    Object.fromEntries(
+      Object.entries(limits).map(([k, v]) => [
+        k,
+        // The edge only shows once the house-edge SQL has added it (before that the games ignore it).
+        { min: text(obj(v).min), max: text(obj(v).max), edge: 'edge' in obj(v) ? percent(obj(v).edge) : null },
+      ]),
+    ),
   );
+  const withEdge = Object.values(games).some((g) => g.edge !== null);
+  const cols = withEdge ? 'grid-cols-[1fr_4.25rem_4.25rem_3.75rem]' : 'grid-cols-[1fr_5.5rem_5.5rem]';
   const { busy, error, save } = useSave(s, onSaved);
+  const set = (k: string, change: Partial<(typeof games)[string]>) => setGames((g) => ({ ...g, [k]: { ...g[k], ...change } }));
   return (
     <Group
       title="Game stakes"
       icon="sports_esports"
-      intro="Smallest and largest bet per round, in GHS."
+      intro={
+        withEdge
+          ? 'Smallest and largest bet per round in GHS, and the house edge: the share of all stakes the game keeps on average (0 to 25%).'
+          : 'Smallest and largest bet per round, in GHS.'
+      }
       busy={busy}
       error={error}
       saved={saved}
-      onSave={() => save([['game_limits', Object.fromEntries(Object.entries(games).map(([k, v]) => [k, { min: parse(v.min), max: parse(v.max) }]))]])}
+      onSave={() =>
+        save([
+          [
+            'game_limits',
+            Object.fromEntries(
+              Object.entries(games).map(([k, v]) => [
+                k,
+                { min: parse(v.min), max: parse(v.max), ...(v.edge === null ? {} : { edge: fraction(v.edge) }) },
+              ]),
+            ),
+          ],
+        ])
+      }
     >
+      <div className={`grid ${cols} gap-space-xs font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider`}>
+        <span>Game</span>
+        <span>Min</span>
+        <span>Max</span>
+        {withEdge && <span>Edge %</span>}
+      </div>
       {Object.entries(games).map(([k, v]) => (
-        <div key={k} className="grid grid-cols-[1fr_5.5rem_5.5rem] items-center gap-space-xs">
+        <div key={k} className={`grid ${cols} items-center gap-space-xs`}>
           <span className="font-label-md text-label-md text-on-surface">{GAMES[k] ?? k}</span>
-          <Num value={v.min} onChange={(t) => setGames((g) => ({ ...g, [k]: { ...g[k], min: t } }))} label={`${GAMES[k] ?? k} minimum`} />
-          <Num value={v.max} onChange={(t) => setGames((g) => ({ ...g, [k]: { ...g[k], max: t } }))} label={`${GAMES[k] ?? k} maximum`} />
+          <Num value={v.min} onChange={(t) => set(k, { min: t })} label={`${GAMES[k] ?? k} minimum`} />
+          <Num value={v.max} onChange={(t) => set(k, { max: t })} label={`${GAMES[k] ?? k} maximum`} />
+          {v.edge !== null && <Num value={v.edge} onChange={(t) => set(k, { edge: t })} step="0.1" label={`${GAMES[k] ?? k} house edge %`} />}
         </div>
       ))}
+      {withEdge && (
+        <p className="font-body-sm text-body-sm text-on-surface-variant">
+          Aviator builds the edge into where the plane flies away. Red or Black pays 2 × (1 − edge) for a right guess.
+          In Bottle Flip an upright landing stays standing (1 − edge) ÷ 2 of the time, so even a perfect flipper gets
+          back at most 1 − edge.
+        </p>
+      )}
     </Group>
   );
 }

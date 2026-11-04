@@ -39,7 +39,8 @@ export type Settings = {
   withdrawHours: { start: number; end: number };
   /** Times bonus money must be bet before it can be withdrawn (0 = no lock). */
   bonusWagering: number;
-  gameLimits: Record<'aviator' | 'red_or_black' | 'bottle_flip', { min: number; max: number }>;
+  /** Stakes per round, and the house edge (share of the stakes kept on average; null if not set). */
+  gameLimits: Record<'aviator' | 'red_or_black' | 'bottle_flip', { min: number; max: number; edge: number | null }>;
   supportContacts: { whatsapp: string; telegram: string; liveChatUrl: string };
 };
 
@@ -61,7 +62,11 @@ const DEFAULT_SETTINGS: Settings = {
   withdrawRequiresDeposit: true,
   withdrawHours: { start: 0, end: 24 },
   bonusWagering: 0,
-  gameLimits: { aviator: { min: 1, max: 1000 }, red_or_black: { min: 1, max: 5000 }, bottle_flip: { min: 1, max: 2000 } },
+  gameLimits: {
+    aviator: { min: 1, max: 1000, edge: null },
+    red_or_black: { min: 1, max: 5000, edge: null },
+    bottle_flip: { min: 1, max: 2000, edge: null },
+  },
   supportContacts: { whatsapp: '', telegram: '', liveChatUrl: '' },
 };
 
@@ -74,6 +79,10 @@ function parseSettings(raw: Raw): Settings {
     min: num(obj(v).min, fallback.min),
     max: num(obj(v).max, fallback.max),
   });
+  const game = (v: unknown, fallback: { min: number; max: number }) => {
+    const edge = obj(v).edge;
+    return { ...limits(v, fallback), edge: typeof edge === 'number' && Number.isFinite(edge) ? edge : null };
+  };
   const momo = obj(raw.momo_accounts);
   const account = (key: 'mtn' | 'telecel' | 'at') => ({
     number: String(obj(momo[key]).number ?? ''),
@@ -110,9 +119,9 @@ function parseSettings(raw: Raw): Settings {
     withdrawHours: { start: num(hours.start, d.withdrawHours.start), end: num(hours.end, d.withdrawHours.end) },
     bonusWagering: num(raw.bonus_wagering, d.bonusWagering),
     gameLimits: {
-      aviator: limits(games.aviator, d.gameLimits.aviator),
-      red_or_black: limits(games.red_or_black, d.gameLimits.red_or_black),
-      bottle_flip: limits(games.bottle_flip, d.gameLimits.bottle_flip),
+      aviator: game(games.aviator, d.gameLimits.aviator),
+      red_or_black: game(games.red_or_black, d.gameLimits.red_or_black),
+      bottle_flip: game(games.bottle_flip, d.gameLimits.bottle_flip),
     },
     supportContacts: {
       whatsapp: String(support.whatsapp ?? ''),

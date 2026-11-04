@@ -36,7 +36,16 @@ const STILL: Body = { x: REST.x, y: REST.y, angle: 0, vx: 0, vy: 0, va: 0 };
 type Phase = 'idle' | 'dragging' | 'flying' | 'settling' | 'toppling' | 'sliding' | 'falling' | 'result';
 type Outcome = { won: boolean; title: string; detail: string; amount: number };
 type Stats = { played: number; won: number; streak: number; best: number };
-type FlipResult = { won: boolean; landing: string; stake: number; payout: number; balance: number; stats: Stats };
+type FlipResult = {
+  won: boolean;
+  landing: string;
+  /** Landed upright but didn't stay up: the house edge (see bottle_flip_settle). */
+  tipped?: boolean;
+  stake: number;
+  payout: number;
+  balance: number;
+  stats: Stats;
+};
 
 export function BottleFlipGame() {
   const { profile, balance, setBalance, settings } = useApp();
@@ -47,6 +56,9 @@ export function BottleFlipGame() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState('');
   const [stats, setStats] = useState<Stats>({ played: 0, won: 0, streak: 0, best: 0 });
+  // Chance that a bottle that lands upright stays standing: from the server, else the settings.
+  const [serverStay, setServerStay] = useState<number | null>(null);
+  const stayChance = serverStay ?? (limits.edge === null ? null : (1 - limits.edge) / 2);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ startX: number; startY: number; samples: { t: number; x: number; y: number }[] } | null>(null);
@@ -72,8 +84,11 @@ export function BottleFlipGame() {
 
   useEffect(() => {
     if (!profile) return;
-    rpc<{ stats: Stats }>('bottle_flip_state')
-      .then((state) => setStats(state.stats))
+    rpc<{ stats: Stats; stay_chance?: number }>('bottle_flip_state')
+      .then((state) => {
+        setStats(state.stats);
+        if (typeof state.stay_chance === 'number') setServerStay(state.stay_chance);
+      })
       .catch(() => {});
   }, [profile]);
 
@@ -164,10 +179,17 @@ export function BottleFlipGame() {
     });
   }
 
-  function topple(from: Body, side: 1 | -1, surfaceY: number, dir: number, onFloor: boolean) {
+  function topple(
+    from: Body,
+    side: 1 | -1,
+    surfaceY: number,
+    dir: number,
+    onFloor: boolean,
+    say?: { title: string; detail: string },
+  ) {
     setPhase('toppling');
     const target = lyingAngle(from.angle, side);
-    const advice = onFloor ? 'Aim for the middle of the table.' : spinAdvice(from, dir);
+    const advice = say?.detail ?? (onFloor ? 'Aim for the middle of the table.' : spinAdvice(from, dir));
     animate((elapsed) => {
       const progress = Math.min(1, elapsed / 380);
       const b = toppleFrame(from, target, progress, surfaceY);
@@ -186,7 +208,7 @@ export function BottleFlipGame() {
           return false;
         }
         if (ms > 650 || Math.abs(slide.vx) < 0.005) {
-          void finish(false, onFloor ? 'Missed the table' : 'It fell over', advice);
+          void finish(false, say?.title ?? (onFloor ? 'Missed the table' : 'It fell over'), advice);
           return false;
         }
         return true;
@@ -195,15 +217,52 @@ export function BottleFlipGame() {
     });
   }
 
-  function settleUpright(from: Body, wobble: number) {
+  /**
+   * The bottle landed upright and wobbles. The server decides whether it stays standing; if it
+   * doesn't, the wobble grows to one side and it goes over.
+   */
+  function settleUpright(from: Body, wobble: number, dir: number) {
     setPhase('settling');
+    // null until the server answers; a failed request is reported by finish().
+    let tipped: boolean | null = null;
+    verdict.current?.then(
+      (result) => {
+        tipped = Boolean(result.tipped);
+      },
+      () => {
+        tipped = false;
+      },
+    );
+    const side: 1 | -1 = wobble >= 0 ? 1 : -1;
     animate((elapsed) => {
       const t = elapsed / 1000;
-      const angle = wobble * Math.exp(-5.5 * t) * Math.cos(17 * t);
-      setBody(restOn({ ...from, angle, vx: 0, vy: 0, va: 0 }, WORLD.surfaceY));
-      if (elapsed < 900) return true;
+      // The wobble dies down; while the answer is on its way the bottle keeps teetering a little.
+      const swing = Math.max(Math.abs(wobble) * Math.exp(-5.5 * t), tipped === null ? 2 : 0);
+      const b = restOn({ ...from, angle: side * swing * Math.cos(17 * t), vx: 0, vy: 0, va: 0 }, WORLD.surfaceY);
+      setBody(b);
+      if (tipped === true && elapsed >= 350) {
+        tipOver(b, side, dir);
+        return false;
+      }
+      if (elapsed < 900 || (tipped === null && elapsed < 15000)) return true;
       setBody(restOn({ ...from, angle: 0 }, WORLD.surfaceY));
       void finish(true, 'It landed upright!', '');
+      return false;
+    });
+  }
+
+  /** An upright bottle leans further and further to one side, then topples. */
+  function tipOver(from: Body, side: 1 | -1, dir: number) {
+    const start = from.angle;
+    animate((elapsed) => {
+      const k = Math.min(1, elapsed / 260);
+      const b = restOn({ ...from, angle: start + (side * 16 - start) * k * k }, WORLD.surfaceY);
+      setBody(b);
+      if (k < 1) return true;
+      topple(b, side, WORLD.surfaceY, dir, false, {
+        title: 'It tipped over',
+        detail: 'It landed upright, then wobbled over. Not every clean landing stays standing.',
+      });
       return false;
     });
   }
@@ -226,7 +285,7 @@ export function BottleFlipGame() {
           // Touchdown: a clean thunk on the table (lighter when it lands tilted), a thud on the floor.
           if (landing.kind === 'floor') playSound(BOTTLE_FLIP.fall, { rate: 0.9 });
           else playSound(BOTTLE_FLIP.land, { volume: landing.kind === 'upright' ? 1 : 0.7 });
-          if (landing.kind === 'upright') settleUpright(b, landing.wobble);
+          if (landing.kind === 'upright') settleUpright(b, landing.wobble, dir);
           else if (landing.kind === 'topple') topple(b, landing.side, WORLD.surfaceY, dir, false);
           else topple(b, normalize(b.angle) >= 0 ? 1 : -1, WORLD.floorY, dir, true);
           return false;
@@ -400,7 +459,7 @@ export function BottleFlipGame() {
           <StakeInput value={stake} onChange={setStake} quick={[2, 5, 10, 20]} min={limits.min} max={limits.max} disabled={busy} />
           <div className="flex-1 flex flex-col gap-1">
             <Row label="Stake" value={`${formatMoney(stake)} GHS`} />
-            <Row label="Upright pays" value={`${PAYOUT}x`} tone="text-primary" />
+            <Row label="Standing pays" value={`${PAYOUT}x`} tone="text-primary" />
             <Row label="Possible win" value={`${formatMoney(stake * PAYOUT)} GHS`} tone="text-primary" />
           </div>
         </div>
@@ -417,7 +476,12 @@ export function BottleFlipGame() {
           <li>Set your stake.</li>
           <li>Put your finger on the scene and swipe up: the bottle rises with your finger.</li>
           <li>Let go to flip it. Your stake is placed when the bottle leaves your hand.</li>
-          <li>Lands standing upright: you win {PAYOUT}x. Falls over, or slips off the table: you lose the stake.</li>
+          <li>Lands upright and stays standing: you win {PAYOUT}x. Falls over, or slips off the table: you lose the stake.</li>
+          {stayChance !== null && (
+            <li>
+              An upright landing can still wobble and tip over: about {Math.round(stayChance * 100)} in 100 stay standing.
+            </li>
+          )}
         </ol>
         <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
           A steady, medium flick gives one clean turn. Every flip is replayed on our server from your swipe to settle it.

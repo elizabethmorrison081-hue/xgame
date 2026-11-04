@@ -196,23 +196,24 @@ let wins = 0;
 for (let i = 0; i < 5; i++) {
   const play = await rpc(ama, 'rb_play', { p_stake: 1, p_pick: 'red' });
   assert.equal(play.won, ['H', 'D'].includes(play.card.slice(-1)));
+  assert.equal(Number(play.rate), 1.9);
   wins += play.won ? 1 : 0;
 }
 let after = Number((await rpc(ama, 'me')).balance);
-assert.equal(after, before - 5 + wins * 2);
+assert.equal(after, Math.round((before - 5 + wins * 1.9) * 100) / 100);
 const rb = await rpc(ama, 'rb_state');
-assert.equal(rb.deck_left, 47);
+assert.equal(Number(rb.rate), 1.9);
 assert.equal(rb.recent.length, 5);
 assert.equal(rb.stats.played, 5);
-ok(`rounds settle on the server (${wins}/5 won), deck shrinks, stats tracked`);
+ok(`rounds settle on the server (${wins}/5 won), a right guess pays 1.9x (5% house edge), stats tracked`);
 
-// Deck: 52 unique cards, reshuffles when empty
-const [{ cards }] = await q(`select cards from public.rb_decks where user_id = $1`, [ama.id]);
-assert.equal(new Set(cards).size, 52);
-await db.query(`update public.rb_decks set position = 52 where user_id = $1`, [ama.id]);
+// No deck to count through: every card is the top card of a freshly shuffled deck.
 const play = await rpc(ama, 'rb_play', { p_stake: 1, p_pick: 'black' });
-assert.equal(play.deck_left, 51);
-ok('deck holds 52 distinct cards and reshuffles when empty');
+assert.equal(play.deck_left, 52);
+assert.equal((await q(`select count(*)::int as n from public.rb_decks`))[0].n, 0);
+const [{ red }] = await q(`select avg((right((public.shuffled_deck())[1], 1) in ('H', 'D'))::int)::float as red from generate_series(1, 2000)`);
+assert.ok(red > 0.45 && red < 0.55, `red ${red}`);
+ok(`every card comes from a fresh shuffle, so nothing can be counted (${(red * 100).toFixed(1)}% red)`);
 
 state = await rpc(ama, 'rewards_state');
 const rbRounds = state.tasks.find((t) => t.id === 'rb-rounds');
@@ -225,9 +226,13 @@ await expectError(rpc(ama, 'claim_task', { p_task: 'verify' }), 'task_locked');
 ok('daily tasks track real rounds and pay once');
 
 console.log('\nBottle Flip (server-settled)');
+// The server's replay says it landed upright (p_won); it then stays standing or tips over.
 before = Number((await rpc(ama, 'me')).balance);
 res = await rpc(SERVICE, 'bottle_flip_settle', { p_user: ama.id, p_session: ama.session, p_stake: 2, p_won: true, p_detail: '{}' });
-assert.equal(Number(res.balance), before + 2);
+assert.deepEqual([res.landed, res.tipped], [true, !res.won]);
+assert.equal(Number(res.balance), before + (res.won ? 2 : -2));
+res = await rpc(SERVICE, 'bottle_flip_settle', { p_user: ama.id, p_session: ama.session, p_stake: 2, p_won: false, p_detail: '{}' });
+assert.deepEqual([res.won, res.landed, res.tipped], [false, false, false]);
 await expectError(rpc(SERVICE, 'bottle_flip_settle', { p_user: ama.id, p_session: uuid(), p_stake: 2, p_won: true, p_detail: '{}' }), 'device_not_verified');
 await expectError(rpc(ama, 'bottle_flip_settle', { p_user: ama.id, p_session: ama.session, p_stake: 2, p_won: true, p_detail: '{}' }), 'permission denied');
 ok('flip outcomes are only accepted from the server, for verified sessions');
@@ -382,14 +387,16 @@ const hist = await rpc(ama, 'aviator_history');
 assert.ok(hist.length >= 3);
 ok('bet history lists settled bets');
 
-// Crash-point distribution sanity: ~2% instant crashes, median ~2x
-const [{ instant, median }] = await q(`
+// Crash points with the 3% house edge: P(crash >= x) = 0.97 / x.
+const [{ instant, median, back }] = await q(`
   with s as (select public.aviator_crash_point() as c from generate_series(1, 20000))
-  select avg((c = 1)::int)::float as instant, percentile_cont(0.5) within group (order by c) as median from s`);
-// Rounding down to cents: P(1.00x) = 1 - 0.99 / 1.01 ≈ 1.98%.
-assert.ok(instant > 0.015 && instant < 0.025, `instant ${instant}`);
-assert.ok(median > 1.85 && median < 2.15, `median ${median}`);
-ok(`crash points: ${(instant * 100).toFixed(2)}% instant, median ${Number(median).toFixed(2)}x`);
+  select avg((c = 1)::int)::float as instant, percentile_cont(0.5) within group (order by c) as median,
+         2 * avg((c >= 2)::int)::float as back from s`);
+// Rounding down to cents: P(1.00x) = 1 - 0.97 / 1.01 ≈ 3.96%.
+assert.ok(instant > 0.032 && instant < 0.047, `instant ${instant}`);
+assert.ok(median > 1.8 && median < 2.08, `median ${median}`);
+assert.ok(back > 0.935 && back < 1.005, `cashing out at 2x pays back ${back}`);
+ok(`crash points: ${(instant * 100).toFixed(2)}% instant, median ${Number(median).toFixed(2)}x, cashing out at 2x pays back ${(back * 100).toFixed(1)}%`);
 
 console.log('\nInvest');
 await db.query(`select public.wallet_apply($1, 2000, 'adjustment', 'test top-up')`, [ama.id]);
@@ -695,6 +702,36 @@ await expectError(rpc(admin, 'admin_update_user', { p_user: admin.id, p_role: 'p
 await rpc(admin, 'admin_update_user', { p_user: kwame.id, p_status: 'active' });
 await expectError(rpc(kwame, 'claim_check_in'), 'device_not_verified');
 ok('suspending a player ends their sessions; admins cannot demote themselves');
+
+// ---------------------------------------------------------------------------
+console.log('\nHouse edge');
+const gameLimits = (await rpc(admin, 'admin_settings')).find((s) => s.key === 'game_limits').value;
+assert.deepEqual([gameLimits.aviator.edge, gameLimits.red_or_black.edge, gameLimits.bottle_flip.edge], [0.03, 0.05, 0.05]);
+const rbEdge = (edge) => JSON.stringify({ ...gameLimits, red_or_black: { ...gameLimits.red_or_black, edge } });
+for (const bad of [0.3, -0.01, '5%']) {
+  await expectError(rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: rbEdge(bad) }), 'invalid_setting_value');
+}
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: rbEdge(0.03) });
+assert.equal(Number((await rpc(ama, 'rb_state')).rate), 1.94);
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: JSON.stringify(gameLimits) });
+assert.equal(Number((await rpc(ama, 'rb_state')).rate), 1.9);
+assert.equal((await rpc(ama, 'games_catalog')).find((g) => g.slug === 'red-or-black').tag, '50/50 Pick');
+ok('every game has an edge (Aviator 3%, Red or Black and Bottle Flip 5%) that the admin sets from 0 to 25%');
+
+// Bottle Flip: even a flick that always lands upright gets back at most 1 - edge of its stakes.
+const flipper = await signup({ name: 'Flip Tester', phone: '+233245570001', ip: '41.75.0.1' });
+await db.query(`select public.wallet_apply($1, 5000, 'adjustment', 'test top-up')`, [flipper.id]);
+assert.equal(Number((await rpc(flipper, 'bottle_flip_state')).stay_chance), 0.475);
+const FLIPS = 600;
+let stayed = 0;
+for (let i = 0; i < FLIPS; i++) {
+  const f = await rpc(SERVICE, 'bottle_flip_settle', { p_user: flipper.id, p_session: flipper.session, p_stake: 1, p_won: true, p_detail: '{}' });
+  stayed += f.won ? 1 : 0;
+}
+// 47.5% expected; these bounds are four standard deviations wide.
+assert.ok(stayed / FLIPS > 0.395 && stayed / FLIPS < 0.555, `stayed ${stayed}/${FLIPS}`);
+const [{ paid }] = await q(`select sum(payout)::float / sum(stake)::float as paid from public.game_rounds where user_id = $1`, [flipper.id]);
+ok(`Bottle Flip: ${stayed}/${FLIPS} perfect landings stayed standing, paying back ${(paid * 100).toFixed(1)}% of the stakes (95% expected)`);
 
 // ---------------------------------------------------------------------------
 console.log('\nRunning the payments migration again');
