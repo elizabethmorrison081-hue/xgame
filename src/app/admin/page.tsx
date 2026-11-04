@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { AdminQueue } from '@/components/admin/admin-queue';
+import { AdminDashboard } from '@/components/admin/admin-dashboard';
 import { StackHeader } from '@/components/stack-header';
 
 export const metadata: Metadata = {
@@ -11,7 +11,7 @@ export default function AdminPage() {
     <>
       <StackHeader title="Admin" />
       <main className="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen">
-        <AdminQueue />
+        <AdminDashboard />
       </main>
     </>
   );

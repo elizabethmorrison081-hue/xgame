@@ -30,10 +30,15 @@ export type Settings = {
   referralBonus: number;
   depositLimits: { min: number; max: number };
   cryptoDepositMinUsd: number;
-  momoAccounts: Record<'mtn' | 'telecel' | 'at', { number: string; name: string }>;
+  momoAccounts: Record<'mtn' | 'telecel' | 'at', { number: string; name: string; enabled: boolean }>;
   cryptoAddresses: Record<'TRC20' | 'BEP20' | 'ERC20' | 'BTC', string>;
+  depositMethods: { momo: boolean; crypto: boolean };
   withdrawLimits: { min: number; max: number; feeRate: number };
   withdrawRequiresDeposit: boolean;
+  /** Hours (platform time zone) when withdrawals can be requested: start until end. */
+  withdrawHours: { start: number; end: number };
+  /** Times bonus money must be bet before it can be withdrawn (0 = no lock). */
+  bonusWagering: number;
   gameLimits: Record<'aviator' | 'red_or_black' | 'bottle_flip', { min: number; max: number }>;
   supportContacts: { whatsapp: string; telegram: string; liveChatUrl: string };
 };
@@ -45,10 +50,17 @@ const DEFAULT_SETTINGS: Settings = {
   referralBonus: 75,
   depositLimits: { min: 10, max: 20000 },
   cryptoDepositMinUsd: 10,
-  momoAccounts: { mtn: { number: '', name: '' }, telecel: { number: '', name: '' }, at: { number: '', name: '' } },
+  momoAccounts: {
+    mtn: { number: '', name: '', enabled: true },
+    telecel: { number: '', name: '', enabled: true },
+    at: { number: '', name: '', enabled: true },
+  },
   cryptoAddresses: { TRC20: '', BEP20: '', ERC20: '', BTC: '' },
+  depositMethods: { momo: true, crypto: true },
   withdrawLimits: { min: 20, max: 20000, feeRate: 0.01 },
   withdrawRequiresDeposit: true,
+  withdrawHours: { start: 0, end: 24 },
+  bonusWagering: 0,
   gameLimits: { aviator: { min: 1, max: 1000 }, red_or_black: { min: 1, max: 5000 }, bottle_flip: { min: 1, max: 2000 } },
   supportContacts: { whatsapp: '', telegram: '', liveChatUrl: '' },
 };
@@ -66,10 +78,13 @@ function parseSettings(raw: Raw): Settings {
   const account = (key: 'mtn' | 'telecel' | 'at') => ({
     number: String(obj(momo[key]).number ?? ''),
     name: String(obj(momo[key]).name ?? ''),
+    enabled: obj(momo[key]).enabled !== false,
   });
   const crypto = obj(raw.crypto_addresses);
   const games = obj(raw.game_limits);
   const withdraw = obj(raw.withdraw_limits);
+  const hours = obj(raw.withdraw_hours);
+  const methods = obj(raw.deposit_methods);
   const support = obj(raw.support_contacts);
   return {
     fxGhsPerUsd: num(raw.fx_ghs_per_usd, d.fxGhsPerUsd),
@@ -91,6 +106,9 @@ function parseSettings(raw: Raw): Settings {
       feeRate: num(withdraw.fee_rate, d.withdrawLimits.feeRate),
     },
     withdrawRequiresDeposit: raw.withdraw_requires_deposit !== false,
+    depositMethods: { momo: methods.momo !== false, crypto: methods.crypto !== false },
+    withdrawHours: { start: num(hours.start, d.withdrawHours.start), end: num(hours.end, d.withdrawHours.end) },
+    bonusWagering: num(raw.bonus_wagering, d.bonusWagering),
     gameLimits: {
       aviator: limits(games.aviator, d.gameLimits.aviator),
       red_or_black: limits(games.red_or_black, d.gameLimits.red_or_black),

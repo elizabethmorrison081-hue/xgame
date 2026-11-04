@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { verifyDevice } from '@/lib/device/verify';
 import { friendlyMessage } from '@/lib/errors';
-import { countryName, parseMobile, phoneToAuthEmail } from '@/lib/phone';
+import { countryName, dialCode, parseMobile, phoneToAuthEmail } from '@/lib/phone';
 import { createClient } from '@/utils/supabase/client';
 import { CountryHint } from './country-hint';
 import { FormError, PasswordField, PhoneField, SubmitButton } from './fields';
@@ -32,7 +32,7 @@ export function LoginForm() {
     if (busy) return;
     setError('');
     const parsed = parseMobile(phone, country);
-    if (!parsed) return setError(`Enter a valid ${countryName(country)} mobile number.`);
+    if (!parsed) return setError(`Enter a valid ${countryName(country)} mobile number, or tap +${dialCode(country)} to change the country.`);
     if (!password) return setError('Enter your password.');
 
     const supabase = createClient();

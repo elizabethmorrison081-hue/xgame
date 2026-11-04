@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { isCountryCode, parseMobile, phoneToAuthEmail } from '@/lib/phone';
 import { DEVICE_COOKIE, deviceCookieOptions, readDeviceSignals } from '@/lib/server/device-signals';
+import { visitorCountry, withVisitorCountry } from '@/lib/server/geo';
 import { isMissingSchema, json, readJson } from '@/lib/server/http';
 import { createAdminClient } from '@/utils/supabase/admin';
 
@@ -10,6 +11,8 @@ import { createAdminClient } from '@/utils/supabase/admin';
  * Supabase Auth user, then the profile and wallet. The browser signs in afterwards.
  */
 export async function POST(request: NextRequest) {
+  // Where they're connecting from, looked up while the rest is checked; kept with the device details.
+  const visitor = visitorCountry(request.headers).catch(() => ({ country: null, source: null }));
   const body = await readJson(request);
   if (!body) return json({ ok: false, reason: 'invalid_request' }, 400);
 
@@ -46,7 +49,7 @@ export async function POST(request: NextRequest) {
     p_fp_hardware: device.fpHardware,
     p_ip: device.ip,
     p_user_agent: device.userAgent,
-    p_components: device.components,
+    p_components: withVisitorCountry(device.components, await visitor),
   };
 
   const reserved = await admin.rpc('device_reserve_signup', deviceArgs);

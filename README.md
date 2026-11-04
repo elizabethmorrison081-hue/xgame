@@ -74,6 +74,23 @@ that passed the check (`verified_sessions`) can move money. To free a device for
 Set `CLIENT_IP_HEADER` if your host passes the visitor's IP in a header other than `x-real-ip` /
 `x-forwarded-for` (e.g. `cf-connecting-ip` behind Cloudflare).
 
+## Where players connect from
+
+The server works out each visitor's country from their internet address (`/api/geo`,
+`src/lib/server/geo.ts`): the host's geolocation header (Vercel, Cloudflare and others), otherwise a
+lookup of the address (GeoJS, then country.is), kept for a few hours. In development a visitor on
+localhost or the same Wi-Fi gets this computer's own country. The browser's time zone, language and
+extensions don't come into it; the time zone is only a labelled guess when no lookup works, and the
+lookup is retried.
+
+- It presets the dialling code on sign-up and login, checked again on every visit.
+- It is stored with every sign-up and login (`device_events.components.ipCountry`). Admin > Players
+  shows where each player connects from, flags a phone number from another country, and points out a
+  device whose clock is set to another country's time (a VPN, a proxy or a time zone changer).
+
+On Vercel only Vercel's own country header is trusted. Elsewhere, set `CLIENT_COUNTRY_HEADER` to the
+header your host sets (e.g. `cf-ipcountry` behind Cloudflare), since visitors can send the others.
+
 ## How money moves
 
 Everything is in cedis (GHS). Every balance change goes through one SQL function that also writes the
@@ -106,7 +123,10 @@ switch on once `support_contacts` is filled in.
 
 - `npm run dev`, `npm run build`, `npm run start`, `npm run lint`
 - `npm run test:db`: runs the migration in an in-process Postgres and checks sign-up and device
-  rules, RLS, the ledger, games, rewards, referrals, payments, staking and the game list (44 checks).
+  rules, RLS, the ledger, games, rewards, referrals, payments, staking, the admin dashboard and the
+  game list (61 checks).
+- `npm run test:sms`: reads real MTN, Telecel and AT payment SMS. `npm run test:geo`: how a
+  visitor's country is read from headers and addresses (add `-- --live` to ask the lookup services).
 - `npm run fonts`: re-downloads the icon font after adding a name to `src/components/icon-names.ts`.
 
 Code: `src/app` (routes and API handlers), `src/components` (a folder per screen),

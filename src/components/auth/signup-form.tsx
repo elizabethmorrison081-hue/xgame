@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { Icon } from '@/components/icon';
 import { collectDevicePayload, verifyDevice } from '@/lib/device/verify';
 import { friendlyMessage } from '@/lib/errors';
-import { countryName, parseMobile } from '@/lib/phone';
+import { countryName, dialCode, parseMobile } from '@/lib/phone';
 import { createClient } from '@/utils/supabase/client';
 import { CountryHint } from './country-hint';
 import { FormError, PasswordField, PhoneField, SubmitButton, TextField } from './fields';
@@ -36,7 +36,7 @@ export function SignupForm() {
     const name = fullName.trim().replace(/\s+/g, ' ');
     if (name.length < 2 || name.length > 60) return setError(friendlyMessage('invalid_name'));
     const parsed = parseMobile(phone, country);
-    if (!parsed) return setError(`Enter a valid ${countryName(country)} mobile number.`);
+    if (!parsed) return setError(`Enter a valid ${countryName(country)} mobile number, or tap +${dialCode(country)} to change the country.`);
     if (password.length < 8) return setError('Your password needs at least 8 characters.');
     if (password !== confirm) return setError(friendlyMessage('password_mismatch'));
     if (referral && !REFERRAL.test(referral.trim())) return setError('That invite code doesn’t look right.');

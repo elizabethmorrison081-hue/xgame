@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { DEVICE_COOKIE, deviceCookieOptions, readDeviceSignals } from '@/lib/server/device-signals';
+import { visitorCountry, withVisitorCountry } from '@/lib/server/geo';
 import { isMissingSchema, json, readJson } from '@/lib/server/http';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
@@ -10,6 +11,8 @@ import { createClient } from '@/utils/supabase/server';
  * account; the session is then allowed to move money. Otherwise the session is revoked.
  */
 export async function POST(request: NextRequest) {
+  // Where they're connecting from, looked up while the session is checked; kept with the device details.
+  const visitor = visitorCountry(request.headers).catch(() => ({ country: null, source: null }));
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
   const { data } = await supabase.auth.getClaims();
@@ -40,7 +43,7 @@ export async function POST(request: NextRequest) {
       p_fp_hardware: device.fpHardware,
       p_ip: device.ip,
       p_user_agent: device.userAgent,
-      p_components: device.components,
+      p_components: withVisitorCountry(device.components, await visitor),
     });
     if (result.error) {
       if (isMissingSchema(result.error)) return json({ ok: false, reason: 'database_not_ready' }, 503);

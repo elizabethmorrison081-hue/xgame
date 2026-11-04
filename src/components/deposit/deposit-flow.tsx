@@ -19,16 +19,27 @@ type Network = 'TRC20' | 'BEP20' | 'ERC20' | 'BTC';
 type Deposit = {
   id: string;
   reference: string;
+  /** Short code the player types in the MoMo reference, e.g. KX472. */
+  pay_code: string | null;
   method: Method | 'crypto';
   network: Network | null;
   amount: number;
   usd_amount: number | null;
   payer_phone: string | null;
+  payer_name: string | null;
   pay_to: string | null;
   tx_reference: string | null;
   status: 'awaiting_payment' | 'pending' | 'completed' | 'rejected' | 'cancelled';
+  confirmed_via: 'sms' | 'admin' | null;
   admin_note: string | null;
   created_at: string;
+};
+
+/** What a transaction id looks like on each network (from the payer's confirmation SMS). */
+const TX_FORMATS: Record<Method, { test: RegExp; hint: string; example: string }> = {
+  mtn: { test: /^\d{8,14}$/, hint: 'MTN transaction IDs are 11 digits.', example: 'e.g. 41234567890' },
+  telecel: { test: /^\d{12,20}$/, hint: 'Telecel transaction IDs are 16 digits and start with 0000.', example: 'e.g. 0000011841337627' },
+  at: { test: /^[A-Za-z0-9][A-Za-z0-9.\-]{3,39}$/, hint: 'Enter the transaction ID exactly as it appears in the SMS.', example: 'e.g. AT2611030001' },
 };
 
 const NETWORKS: Record<Network, { label: string; asset: string }> = {
@@ -97,7 +108,11 @@ export function DepositFlow() {
   const [txHash, setTxHash] = useState('');
   const [openDeposit, setOpenDeposit] = useState<Deposit | null>(null);
   const [momoTx, setMomoTx] = useState('');
+  const [payerName, setPayerName] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // Deposits from this visit and their last known status, to say so when one is confirmed.
+  const [watched, setWatched] = useState<Record<string, Deposit['status']>>({});
+  const watch = (d: Deposit) => setWatched((w) => ({ ...w, [d.id]: d.status }));
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
   const [toast, setToast] = useState({ title: '', body: '', visible: false });
@@ -106,8 +121,10 @@ export function DepositFlow() {
   const country = profile?.country_code ?? 'GH';
   const activeMode: Mode = mode ?? (country === 'GH' ? 'gh' : 'intl');
   const momo = settings.momoAccounts;
-  const methodOn = (m: Method) => Boolean(momo[m].number);
-  const networksOn = (Object.keys(NETWORKS) as Network[]).filter((n) => settings.cryptoAddresses[n]);
+  const methodOn = (m: Method) => settings.depositMethods.momo && momo[m].enabled && Boolean(momo[m].number);
+  const networksOn = settings.depositMethods.crypto
+    ? (Object.keys(NETWORKS) as Network[]).filter((n) => settings.cryptoAddresses[n])
+    : [];
   // Fall back to a network / method that is actually configured.
   const method = methodOn(methodChoice) ? methodChoice : (METHODS.find((m) => methodOn(m.id))?.id ?? methodChoice);
   const network = settings.cryptoAddresses[networkChoice] ? networkChoice : (networksOn[0] ?? networkChoice);
@@ -125,6 +142,15 @@ export function DepositFlow() {
   }, [toast]);
 
   const showToast = (title: string, body: string) => setToast({ title, body, visible: true });
+
+  // The merchant phone's SMS can confirm a deposit at any moment (live update): say so.
+  const changed = deposits?.find((d) => watched[d.id] !== undefined && watched[d.id] !== d.status);
+  if (changed) {
+    watch(changed);
+    if (changed.status === 'completed') {
+      setToast({ title: 'Deposit confirmed', body: `${formatMoney(num(changed.amount))} GHS is in your wallet.`, visible: true });
+    }
+  }
 
   function copy(text: string, label: string) {
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -145,6 +171,7 @@ export function DepositFlow() {
     setBusy(true);
     try {
       const deposit = await rpc<Deposit>('create_deposit', { p_method: method, p_amount: value, p_payer_phone: local });
+      watch(deposit);
       upsert(deposit);
       setOpenDeposit(deposit);
       setMomoTx('');
@@ -159,12 +186,26 @@ export function DepositFlow() {
     e.preventDefault();
     if (!payment) return;
     setError('');
+    const tx = momoTx.replace(/\s+/g, '');
+    const format = TX_FORMATS[payment.method as Method];
+    if (format && !format.test.test(tx)) return setError(format.hint);
+    const name = (payerName ?? profile?.full_name ?? '').trim();
+    if (name.length < 2) return setError(friendlyMessage('invalid_payer_name'));
     setBusy(true);
     try {
-      const deposit = await rpc<Deposit>('submit_deposit_reference', { p_deposit: payment.id, p_tx_reference: momoTx.trim() });
+      const deposit = await rpc<Deposit>('submit_deposit_reference', {
+        p_deposit: payment.id,
+        p_tx_reference: tx,
+        p_payer_name: name,
+      });
+      watch(deposit);
       upsert(deposit);
       setOpenDeposit(null);
-      showToast('Payment submitted', 'We’ll credit your wallet as soon as it’s confirmed.');
+      if (deposit.status === 'completed') {
+        showToast('Deposit confirmed', `${formatMoney(num(deposit.amount))} GHS is in your wallet.`);
+      } else {
+        showToast('Payment submitted', 'It’s confirmed automatically when your payment arrives, usually within minutes.');
+      }
     } catch (err) {
       setError(friendlyMessage(err));
     } finally {
@@ -199,6 +240,7 @@ export function DepositFlow() {
         p_network: network,
         p_tx_reference: txHash.trim(),
       });
+      watch(deposit);
       upsert(deposit);
       setCryptoUsd('');
       setTxHash('');
@@ -265,6 +307,8 @@ export function DepositFlow() {
               onCopy={copy}
               tx={momoTx}
               onTxChange={setMomoTx}
+              payerName={payerName ?? profile?.full_name ?? ''}
+              onPayerNameChange={setPayerName}
               onSubmit={confirmMomo}
               onCancel={cancelMomo}
               busy={busy}
@@ -408,7 +452,7 @@ export function DepositFlow() {
                   </button>
                   <div className="flex items-center justify-center gap-1.5 text-on-surface-variant">
                     <Icon name="timer" className="text-[16px] text-primary" />
-                    <span className="font-body-sm text-body-sm">Next you’ll get our merchant number and a payment reference</span>
+                    <span className="font-body-sm text-body-sm">Next you’ll get our number and a short reference: pay with it and it’s confirmed automatically</span>
                   </div>
                 </form>
               ) : (
@@ -582,14 +626,24 @@ type PaymentCardProps = {
   onCopy: (text: string, label: string) => void;
   tx: string;
   onTxChange: (value: string) => void;
+  payerName: string;
+  onPayerNameChange: (value: string) => void;
   onSubmit: (e: FormEvent) => void;
   onCancel: () => void;
   busy: boolean;
   error: string;
 };
 
-/** Where and how to pay an open MoMo deposit request, then the transaction id. */
-function PaymentCard({ deposit, merchantName, methodName, copied, onCopy, tx, onTxChange, onSubmit, onCancel, busy, error }: PaymentCardProps) {
+/**
+ * Where and how to pay an open MoMo deposit request. It confirms itself when the payment
+ * arrives with the pay code as its reference; otherwise the player gives the payer's name and
+ * the transaction id.
+ */
+function PaymentCard(props: PaymentCardProps) {
+  const { deposit, merchantName, methodName, copied, onCopy, tx, onTxChange, payerName, onPayerNameChange } = props;
+  const { onSubmit, onCancel, busy, error } = props;
+  const code = deposit.pay_code ?? deposit.reference;
+  const format = TX_FORMATS[deposit.method as Method];
   return (
     <form onSubmit={onSubmit} className="bg-surface-container-low p-space-md space-y-space-md shadow-lg rounded">
       <div className="flex items-center justify-between gap-space-sm">
@@ -605,18 +659,40 @@ function PaymentCard({ deposit, merchantName, methodName, copied, onCopy, tx, on
         </li>
       </ol>
       <CopyRow label={merchantName ? `Merchant · ${merchantName}` : 'Merchant number'} value={deposit.pay_to ?? ''} copied={copied === 'merchant'} onCopy={() => onCopy(deposit.pay_to ?? '', 'merchant')} />
-      <CopyRow label="Reference (add it to the payment)" value={deposit.reference} copied={copied === 'reference'} onCopy={() => onCopy(deposit.reference, 'reference')} />
+      <CopyRow label="Reference: type this in the payment" value={code} copied={copied === 'reference'} onCopy={() => onCopy(code, 'reference')} />
+      <div className="flex items-center gap-space-xs rounded-lg bg-surface-container-lowest px-space-md py-2.5" role="status">
+        <span className="w-2 h-2 shrink-0 rounded-full bg-primary animate-pulse" />
+        <span className="font-body-sm text-body-sm text-on-surface-variant">
+          Waiting for your payment. With the reference <strong className="text-on-surface">{code}</strong> it’s confirmed
+          automatically the moment it arrives.
+        </span>
+      </div>
       <ol start={2} className="font-body-md text-body-md text-on-surface-variant list-decimal pl-5">
-        <li>Enter the transaction ID from the confirmation SMS:</li>
+        <li>Paid without the reference, or still waiting? Tell us who paid and the transaction ID from your SMS:</li>
       </ol>
-      <input
-        type="text"
-        value={tx}
-        onChange={(e) => onTxChange(e.target.value)}
-        placeholder="e.g. 51234567890"
-        aria-label="MoMo transaction ID"
-        className="w-full h-12 rounded-full bg-surface-container-highest px-space-md shadow-inner outline-none font-label-lg text-label-lg text-on-surface tracking-wide placeholder:font-normal placeholder:text-on-surface-variant/50"
-      />
+      <label className="flex flex-col gap-1">
+        <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Name on the paying MoMo account</span>
+        <input
+          type="text"
+          value={payerName}
+          onChange={(e) => onPayerNameChange(e.target.value)}
+          autoComplete="name"
+          maxLength={60}
+          className="w-full h-12 rounded-full bg-surface-container-highest px-space-md shadow-inner outline-none font-label-lg text-label-lg text-on-surface"
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Transaction ID</span>
+        <input
+          type="text"
+          inputMode={deposit.method === 'at' ? 'text' : 'numeric'}
+          value={tx}
+          onChange={(e) => onTxChange(e.target.value)}
+          placeholder={format?.example ?? 'From the confirmation SMS'}
+          spellCheck={false}
+          className="w-full h-12 rounded-full bg-surface-container-highest px-space-md shadow-inner outline-none font-label-lg text-label-lg text-on-surface tracking-wide placeholder:font-normal placeholder:text-on-surface-variant/50"
+        />
+      </label>
       {error && <ErrorNote message={error} />}
       <button
         type="submit"
@@ -670,7 +746,8 @@ function RecentDeposits({ deposits, onContinue }: { deposits: Deposit[] | null; 
               <span className="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums">{formatMoney(num(d.amount))} GHS</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
                 {d.method === 'crypto' ? `${d.network} · $${formatMoney(num(d.usd_amount))}` : METHODS.find((m) => m.id === d.method)?.name} ·{' '}
-                {d.reference} · {timeAgo(parseTime(d.created_at))}
+                {d.pay_code ?? d.reference} · {timeAgo(parseTime(d.created_at))}
+                {d.status === 'completed' && d.confirmed_via === 'sms' ? ' · confirmed automatically' : ''}
               </span>
               {d.status === 'rejected' && d.admin_note && (
                 <span className="font-body-sm text-body-sm text-error truncate">{d.admin_note}</span>

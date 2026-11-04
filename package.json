@@ -11,7 +11,9 @@
     "start": "next start",
     "lint": "eslint",
     "fonts": "node scripts/fetch-fonts.mjs",
-    "test:db": "node supabase/tests/db.test.mjs"
+    "test:db": "node supabase/tests/db.test.mjs",
+    "test:sms": "node --no-warnings scripts/test-momo-sms.mjs",
+    "test:geo": "node --no-warnings scripts/test-geo.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

@@ -1,24 +1,11 @@
 import type { NextRequest } from 'next/server';
+import { visitorCountry } from '@/lib/server/geo';
 
-// Country headers that hosting platforms add from the visitor's IP address.
-const COUNTRY_HEADERS = [
-  'x-vercel-ip-country',
-  'cf-ipcountry',
-  'cloudfront-viewer-country',
-  'x-country-code',
-  'x-appengine-country',
-  'fastly-client-geo-country',
-];
-
-/** The visitor's country as seen by the hosting platform, or null (e.g. on localhost). */
+/**
+ * The visitor's country, worked out on the server from their internet address: the hosting
+ * platform's geolocation header, or a lookup of the address. `country` is null if unknown.
+ */
 export async function GET(request: NextRequest) {
-  let country: string | null = null;
-  for (const name of COUNTRY_HEADERS) {
-    const value = request.headers.get(name)?.trim().toUpperCase();
-    if (value && /^[A-Z]{2}$/.test(value) && value !== 'XX' && value !== 'T1') {
-      country = value;
-      break;
-    }
-  }
-  return Response.json({ country }, { headers: { 'Cache-Control': 'private, no-store' } });
+  const { country, source } = await visitorCountry(request.headers);
+  return Response.json({ country, source }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

@@ -16,24 +16,44 @@ const q = async (s, p) => (await db.query(s, p)).rows;
 console.log('migration applied');
 
 // ---------------------------------------------------------------------------
-// Sign-up helper: what /api/auth/signup does with the service key.
-async function signup({ name, phone, country = 'GH', did = uuid(), fp = sha(uuid()), hw = sha(uuid()), ip = '41.66.1.10', ref = null }) {
+// Sign-up helper: what /api/auth/signup does with the service key. `components` are the
+// device signals the browser sent (see src/lib/server/device-signals.ts).
+async function signup({ name, phone, country = 'GH', did = uuid(), fp = sha(uuid()), hw = sha(uuid()), ip = '41.66.1.10', ref = null, components = { test: true } }) {
+  const comp = JSON.stringify(components);
   const [{ device_reserve_signup: r }] = await as(db, SERVICE,
     `select public.device_reserve_signup($1, $2, $3, $4, $5, $6)`,
-    [[did], fp, hw, ip, 'Mozilla/5.0 test', JSON.stringify({ test: true })]);
+    [[did], fp, hw, ip, 'Mozilla/5.0 test', comp]);
   if (!r.ok) return { blocked: r.reason };
   const id = uuid();
   await db.query(`insert into auth.users (id, email, phone) values ($1, $2, $3)`, [id, `${phone.slice(1)}@phone.apex.invalid`, phone]);
   const [{ complete_signup: c }] = await as(db, SERVICE,
     `select public.complete_signup($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-    [id, r.reservation, name, phone, country, 'Africa/Accra', ref, [did], fp, hw, ip, 'Mozilla/5.0 test', '{}']);
+    [id, r.reservation, name, phone, country, 'Africa/Accra', ref, [did], fp, hw, ip, 'Mozilla/5.0 test', comp]);
   const session = uuid();
   const [{ device_verify_session: v }] = await as(db, SERVICE,
     `select public.device_verify_session($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [id, session, [did], fp, hw, ip, 'Mozilla/5.0 test', '{}']);
+    [id, session, [did], fp, hw, ip, 'Mozilla/5.0 test', comp]);
   assert.equal(v.ok, true, 'fresh device verifies');
-  return { id, session, did, fp, hw, ip, role: 'authenticated', code: c.referral_code };
+  return { id, session, did, fp, hw, ip, components, role: 'authenticated', code: c.referral_code };
 }
+const verify = async (who, { did = uuid(), fp = sha(uuid()), hw = sha(uuid()), ip, components, session = uuid() }) => {
+  const [{ device_verify_session: v }] = await as(db, SERVICE,
+    `select public.device_verify_session($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [who.id, session, [did], fp, hw, ip, 'Mozilla/5.0 test', JSON.stringify(components ?? {})]);
+  return v;
+};
+// What an iPhone reports (as recorded from a real one): every iPhone browser is WebKit, so
+// Safari and Chrome differ only in their own name, the iOS version they claim and how the
+// canvas came out that time.
+const iphone = (browser, { screen = [393, 852], canvas = '1fbd1c10d1394c' } = {}) => ({
+  os: 'ios', osVersion: browser === 'safari' ? '18' : '26', platform: 'iPhone', model: '', screen, dpr: 3,
+  colorDepth: 24, gpu: ['Apple Inc.', 'Apple GPU'], cores: 4, memory: null, touch: 5, timezone: 'Africa/Accra',
+  browser, vendor: 'Apple Computer, Inc.', languages: browser === 'safari' ? ['en-US'] : ['en-US', 'en'], canvas,
+  webgl: ['16384|16384|16384x16384|1x1|1x511|16|31|1024|1024|32|16384|16|16', '0d2fd209377c6b', '127,127,23|31,30,0'],
+  audio: '124.04346622781304', fonts: ['Arial', 'Courier New', 'Georgia', 'Helvetica', 'Menlo'],
+  math: '1.4473588658278522,709.889355822726', intl: 'en-US|gregory|latn|en-US', media: 'p3|hdr|coarse|nohover',
+  pdf: true, avail: screen, webdriver: false,
+});
 const rpc = async (who, fn, args = {}) => {
   const keys = Object.keys(args);
   const sql = `select public.${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`;
@@ -252,25 +272,47 @@ assert.equal(cdep.status, 'pending');
 assert.equal(Number(cdep.amount), 292);
 ok('crypto deposit records the USD value and converts it to GHS');
 
-// Withdrawals
-await expectError(rpc(p3, 'request_withdrawal', { p_method: 'mtn', p_destination: '0501234561', p_amount: 20 }), 'deposit_required');
-await expectError(rpc(ama, 'request_withdrawal', { p_method: 'mtn', p_destination: '12345', p_amount: 50 }), 'invalid_destination');
-await expectError(rpc(ama, 'request_withdrawal', { p_method: 'mtn', p_destination: '0241234567', p_amount: 10 }), 'amount_out_of_range');
+// Withdrawals go to the saved payout account (bonus locks are checked further down)
+await db.query(`update public.app_settings set value = '{"start": 0, "end": 24}' where key = 'withdraw_hours'`);
+await db.query(`update public.app_settings set value = '0' where key = 'bonus_wagering'`);
+await expectError(rpc(ama, 'request_withdrawal', { p_amount: 50 }), 'payout_account_missing');
+await expectError(rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '12345', p_name: 'Ama Owusu' }), 'invalid_destination');
+await expectError(rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0241234567', p_name: '7' }), 'invalid_payer_name');
+let ws = await rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '+233 24 123 4567', p_name: 'Ama  Owusu' });
+assert.deepEqual([ws.account.method, ws.account.destination, ws.account.name], ['mtn', '0241234567', 'Ama Owusu']);
+await rpc(p3, 'set_payout_account', { p_method: 'mtn', p_destination: '0501234561', p_name: 'Efua' });
+await expectError(rpc(p3, 'request_withdrawal', { p_amount: 20 }), 'deposit_required');
+await expectError(rpc(ama, 'request_withdrawal', { p_amount: 10 }), 'amount_out_of_range');
 before = Number((await rpc(ama, 'me')).balance);
-let wd = await rpc(ama, 'request_withdrawal', { p_method: 'mtn', p_destination: '024 123 4567', p_amount: 100 });
+let wd = await rpc(ama, 'request_withdrawal', { p_amount: 100 });
+assert.deepEqual([wd.method, wd.destination, wd.account_name], ['mtn', '0241234567', 'Ama Owusu']);
 assert.equal(Number(wd.fee), 1);
 assert.equal(Number(wd.net_amount), 99);
 assert.equal(Number(wd.balance), before - 100);
+await expectError(rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0551234567', p_name: 'Ama Owusu' }), 'withdrawal_pending');
 wd = await rpc(ama, 'cancel_withdrawal', { p_withdrawal: wd.id });
 assert.equal(Number(wd.balance), before);
-const wd2 = await rpc(ama, 'request_withdrawal', { p_method: 'usdt_trc20', p_destination: 'TYD3v7Nk9vLQ9R4qWp7sVfXp6jFwR2tM1a', p_amount: 50 });
+await rpc(ama, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: 'TYD3v7Nk9vLQ9R4qWp7sVfXp6jFwR2tM1a', p_name: 'Ama Owusu' });
+const wd2 = await rpc(ama, 'request_withdrawal', { p_amount: 50 });
+assert.equal(wd2.method, 'usdt_trc20');
 await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: wd2.id, p_paid: false, p_note: 'Wrong address' });
 assert.equal(Number((await rpc(ama, 'me')).balance), before);
-const wd3 = await rpc(ama, 'request_withdrawal', { p_method: 'mtn', p_destination: '0241234567', p_amount: 30 });
+await rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0241234567', p_name: 'Ama Owusu' });
+const wd3 = await rpc(ama, 'request_withdrawal', { p_amount: 30 });
 await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: wd3.id, p_paid: true, p_payout_reference: 'MOMO-1' });
 assert.equal(Number((await rpc(ama, 'me')).balance), before - 30);
 await expectError(db.query(`update public.withdrawals set status = 'rejected' where id = $1`, [wd3.id]), 'withdrawal_finalized');
-ok('withdrawals hold funds, refund on cancel/reject, and lock once paid');
+ok('withdrawals go to the saved payout account; held, refunded on cancel/reject, locked once paid');
+
+// Withdrawal hours (Africa/Accra is UTC+0)
+const hourNow = new Date().getUTCHours();
+const closedHours = hourNow < 23 ? { start: hourNow + 1, end: 24 } : { start: 0, end: 23 };
+await db.query(`update public.app_settings set value = $1 where key = 'withdraw_hours'`, [JSON.stringify(closedHours)]);
+await expectError(rpc(ama, 'request_withdrawal', { p_amount: 30 }), 'withdrawals_closed');
+assert.equal((await rpc(ama, 'withdraw_state')).open_now, false);
+await db.query(`update public.app_settings set value = '{"start": 0, "end": 24}' where key = 'withdraw_hours'`);
+assert.equal((await rpc(ama, 'withdraw_state')).open_now, true);
+ok('withdrawals can only be requested during withdrawal hours');
 
 console.log('\nAviator');
 let av = await rpc(ama, 'aviator_state');
@@ -448,5 +490,213 @@ await expectError(rpc(kofi, 'rb_play', { p_stake: 1, p_pick: 'red' }), 'account_
   [kofi.id, uuid(), [kofi.did], kofi.fp, kofi.hw, kofi.ip, 'x', '{}']);
 assert.equal(lv.reason, 'account_suspended');
 ok('suspended accounts can neither play nor log in');
+
+// ---------------------------------------------------------------------------
+console.log('\nMoMo deposits confirmed from the receiving phone\'s SMS');
+const ingest = (args) => rpc(SERVICE, 'momo_sms_ingest', { p_sender: 'MobileMoney', p_network: 'mtn', ...args });
+const mtnSms = (amount, txid, name, ref = '1') =>
+  `Payment received for GHS ${amount.toFixed(2)} from ${name} Current Balance: GHS 900.00 . Available Balance: GHS 900.00. Reference: ${ref}. Transaction ID: ${txid}. TRANSACTION FEE: 0.00`;
+const kwame = await signup({ name: 'Kwame Mensah', phone: '+233244440000', ip: '102.176.60.1' });
+let md = await rpc(kwame, 'create_deposit', { p_method: 'mtn', p_amount: 50, p_payer_phone: '0244440000' });
+assert.match(md.pay_code, /^[A-HJ-NP-Z]{2}[1-9][0-9]{2}$/);
+await expectError(rpc(kwame, 'momo_sms_ingest', { p_sender: 'MobileMoney', p_body: 'x' }), 'permission denied');
+const codeSms = mtnSms(50, '41234567890', 'KWAME MENSAH', md.pay_code.toLowerCase());
+let ing = await ingest({ p_body: codeSms, p_amount: 50, p_transaction_id: '41234567890', p_sender_name: 'KWAME MENSAH' });
+assert.deepEqual([ing.status, ing.deposit_id], ['matched', md.id]);
+let drow = (await q(`select status, confirmed_via, match_rule from public.deposits where id = $1`, [md.id]))[0];
+assert.deepEqual(drow, { status: 'completed', confirmed_via: 'sms', match_rule: 'code' });
+assert.equal(Number((await rpc(kwame, 'me')).balance), 50);
+ing = await ingest({ p_body: codeSms, p_amount: 50 });
+assert.equal(ing.duplicate, true);
+assert.equal(Number((await rpc(kwame, 'me')).balance), 50);
+ok('an SMS with the pay code and the amount confirms the deposit at once; a re-sent SMS counts once');
+
+md = await rpc(kwame, 'create_deposit', { p_method: 'mtn', p_amount: 75, p_payer_phone: '0244440000' });
+md = await rpc(kwame, 'submit_deposit_reference', { p_deposit: md.id, p_tx_reference: '41234567891', p_payer_name: 'Kwame Mensah' });
+assert.equal(md.status, 'pending');
+ing = await ingest({ p_body: mtnSms(75, '41234567891', 'KWAME MENSAH'), p_amount: 75, p_transaction_id: '41234567891', p_sender_name: 'KWAME MENSAH' });
+assert.equal(ing.deposit_id, md.id);
+assert.equal((await q(`select match_rule from public.deposits where id = $1`, [md.id]))[0].match_rule, 'transaction_id');
+ing = await ingest({ p_body: mtnSms(20, '41234567892', 'KWAME MENSAH'), p_amount: 20, p_transaction_id: '41234567892', p_sender_name: 'KWAME MENSAH' });
+assert.equal(ing.status, 'unmatched');
+md = await rpc(kwame, 'create_deposit', { p_method: 'mtn', p_amount: 20, p_payer_phone: '0244440000' });
+md = await rpc(kwame, 'submit_deposit_reference', { p_deposit: md.id, p_tx_reference: '4123 4567 892', p_payer_name: 'Kwame Mensah' });
+assert.deepEqual([md.status, md.match_rule, md.confirmed_via], ['completed', 'transaction_id', 'sms']);
+assert.equal(Number((await rpc(kwame, 'me')).balance), 145);
+ok('a transaction id confirms the deposit whether the SMS comes after or before the player submits it');
+
+md = await rpc(kwame, 'create_deposit', { p_method: 'mtn', p_amount: 30, p_payer_phone: '0244440000' });
+md = await rpc(kwame, 'submit_deposit_reference', { p_deposit: md.id, p_tx_reference: '41234567893', p_payer_name: 'Kwame Mensah' });
+ing = await ingest({ p_body: mtnSms(3, '41234567893', 'KWAME MENSAH'), p_amount: 3, p_transaction_id: '41234567893', p_sender_name: 'KWAME MENSAH' });
+assert.equal(ing.status, 'unmatched');
+ing = await ingest({ p_body: mtnSms(30, '41234567893', 'ABENA BOATENG'), p_amount: 30, p_transaction_id: '41234567893', p_sender_name: 'ABENA BOATENG' });
+assert.equal(ing.status, 'unmatched');
+assert.equal((await q(`select status from public.deposits where id = $1`, [md.id]))[0].status, 'pending');
+ok('a different amount, or the transaction id with someone else\'s name, is left for an admin');
+
+// Money the merchant phone sent out (p_ignore) is logged but never confirms a deposit, even
+// with an open deposit's pay code and amount in it.
+let od = await rpc(kwame, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0244440000' });
+ing = await ingest({ p_body: `Payment made for GHS 60.00 to KWAME MENSAH. Reference: ${od.pay_code}. Transaction ID: 41234567999.`,
+  p_amount: 60, p_transaction_id: '41234567999', p_reference: od.pay_code, p_ignore: true });
+assert.deepEqual([ing.status, ing.deposit_id], ['ignored', null]);
+assert.equal((await q(`select status from public.deposits where id = $1`, [od.id]))[0].status, 'awaiting_payment');
+od = await rpc(kwame, 'cancel_deposit', { p_deposit: od.id });
+assert.equal(od.status, 'cancelled');
+ok('an SMS about money the phone sent is kept for the admin but never credits anyone');
+
+await db.query(`update public.app_settings set value = '{"mtn": {"number": "0240000000", "name": "XGAME"}, "telecel": {"number": "0200000000", "name": "XGAME"}, "at": {"number": "", "name": ""}}' where key = 'momo_accounts'`);
+const crossSms = (amount, name, phone) =>
+  `0000011980473267 Confirmed. You have received GHS${amount.toFixed(2)} from MTN MOBILE MONEY with transaction reference: Transfer From: ${phone}-${name} on 2026-02-05 at 21:28:33. Your Telecel Cash balance is GHS1,007.89. Ref: 1`;
+const kwaku = await signup({ name: 'Kwaku Mensah Boakye', phone: '+233531112244', ip: '102.176.70.1' });
+let xd = await rpc(kwaku, 'create_deposit', { p_method: 'telecel', p_amount: 40, p_payer_phone: '0531112244' });
+xd = await rpc(kwaku, 'submit_deposit_reference', { p_deposit: xd.id, p_tx_reference: 'MTN-77812', p_payer_name: 'Kwaku Mensah Boakye' });
+ing = await ingest({ p_sender: 'T-CASH', p_network: 'telecel', p_body: crossSms(40, 'KWAKU MENSAH BOAKYE', '233531112244'),
+  p_amount: 40, p_transaction_id: '0000011980473267', p_sender_name: 'KWAKU MENSAH BOAKYE', p_cross_network: true });
+assert.equal(ing.deposit_id, xd.id);
+assert.equal((await q(`select match_rule from public.deposits where id = $1`, [xd.id]))[0].match_rule, 'name');
+const twinA = await signup({ name: 'Yaw Asante', phone: '+233531112245', ip: '102.176.70.2' });
+const twinB = await signup({ name: 'Yaw Asante', phone: '+233531112246', ip: '102.176.70.3' });
+for (const who of [twinA, twinB]) {
+  const d = await rpc(who, 'create_deposit', { p_method: 'telecel', p_amount: 25, p_payer_phone: '0531112245' });
+  await rpc(who, 'submit_deposit_reference', { p_deposit: d.id, p_tx_reference: `X-${who.id.slice(0, 6)}`, p_payer_name: 'Yaw Asante' });
+}
+ing = await ingest({ p_sender: 'T-CASH', p_network: 'telecel', p_body: crossSms(25, 'YAW ASANTE', '233531112245'),
+  p_amount: 25, p_sender_name: 'YAW ASANTE', p_cross_network: true });
+assert.equal(ing.status, 'unmatched');
+ok('cross-network transfers match by full name and amount, but never when two deposits fit');
+
+const loose = (await q(`select id from public.momo_sms where amount = 3`))[0];
+md = await rpc(admin, 'admin_match_sms', { p_sms: loose.id, p_deposit: md.id });
+assert.deepEqual([md.status, Number(md.amount), md.confirmed_via], ['completed', 3, 'admin']);
+await expectError(rpc(admin, 'admin_match_sms', { p_sms: loose.id, p_deposit: md.id }), 'sms_not_open');
+const stray = (await q(`select id from public.momo_sms where sender_name = 'ABENA BOATENG'`))[0];
+const ignored = await rpc(admin, 'admin_set_sms_status', { p_sms: stray.id, p_status: 'ignored', p_note: 'not ours' });
+assert.equal(ignored.status, 'ignored');
+await expectError(rpc(kwame, 'admin_match_sms', { p_sms: stray.id, p_deposit: md.id }), 'forbidden');
+ok('admins can confirm a deposit with an SMS by hand (crediting the SMS amount) or set an SMS aside');
+
+// ---------------------------------------------------------------------------
+console.log('\nBonus money is played before it can be withdrawn');
+await db.query(`update public.app_settings set value = '1' where key = 'bonus_wagering'`);
+const bo = await signup({ name: 'Bonus Player', phone: '+233551110000', ip: '102.176.80.1' });
+const bdep = await rpc(bo, 'create_deposit', { p_method: 'mtn', p_amount: 100, p_payer_phone: '0551110000' });
+await rpc(admin, 'admin_review_deposit', { p_deposit: bdep.id, p_approve: true });
+await db.query(`insert into public.promo_codes (code, reward) values ('WELCOME50', 50)`);
+await rpc(bo, 'redeem_promo', { p_code: 'WELCOME50' });
+await rpc(bo, 'set_payout_account', { p_method: 'mtn', p_destination: '0551110000', p_name: 'Bonus Player' });
+let bst = await rpc(bo, 'withdraw_state');
+assert.deepEqual([Number(bst.balance), Number(bst.bonus_locked), Number(bst.withdrawable)], [150, 50, 100]);
+await expectError(rpc(bo, 'request_withdrawal', { p_amount: 120 }), 'bonus_locked');
+await expectError(rpc(bo, 'request_withdrawal', { p_amount: 500 }), 'insufficient_funds');
+await rpc(bo, 'rb_play', { p_stake: 30, p_pick: 'red' });
+bst = await rpc(bo, 'withdraw_state');
+assert.equal(Number(bst.bonus_locked), 20);
+assert.equal(Number(bst.withdrawable), Number(bst.balance) - 20);
+await db.query(`update public.app_settings set value = '0' where key = 'bonus_wagering'`);
+assert.equal(Number((await rpc(bo, 'withdraw_state')).bonus_locked), 0);
+ok('bonuses must be bet once before they can be withdrawn (0 turns the lock off)');
+
+// ---------------------------------------------------------------------------
+console.log('\nOne account per device, across browsers');
+const safari = await signup({ name: 'Iris Safari', phone: '+233245550001', ip: '154.163.1.1', components: iphone('safari') });
+r = await signup({ name: 'Iris Chrome', phone: '+233245550002', ip: '102.176.9.1', components: iphone('chrome', { canvas: '052458fc16e3b1' }) });
+assert.equal(r.blocked, 'device_taken');
+ok('strict: another browser on the same iPhone is refused, even on another network (the case reported)');
+
+await db.query(`update public.app_settings set value = '"balanced"' where key = 'device_lock_mode'`);
+const twin = await signup({ name: 'Iris Twin', phone: '+233245550003', ip: '102.176.9.2', components: iphone('chrome') });
+assert.ok(twin.id);
+r = await signup({ name: 'Iris Again', phone: '+233245550004', ip: '154.163.1.1', components: iphone('chrome') });
+assert.equal(r.blocked, 'device_taken');
+ok('balanced: an identical phone elsewhere is allowed; the same device on a shared network is not');
+
+await db.query(`update public.app_settings set value = '"strict"' where key = 'device_lock_mode'`);
+// The server adds where each attempt connected from; it must not change how devices are matched.
+let lv2 = await verify(twin, { ip: '102.176.9.2', components: { ...iphone('chrome'), ipCountry: 'US', ipCountrySource: 'ip' } });
+assert.equal(lv2.reason, 'device_taken');
+lv2 = await verify(safari, { ip: '102.176.9.7', components: { ...iphone('chrome'), ipCountry: 'GH', ipCountrySource: 'header' } });
+assert.equal(lv2.ok, true);
+ok("strict: logging in to another account on that device is refused; the owner's own other browser is fine");
+
+const blocks = await rpc(admin, 'admin_device_blocks', { p_limit: 10 });
+const refused = blocks.find((b) => b.event === 'login_blocked' && b.user?.name === 'Iris Twin');
+assert.equal(refused.holder.name, 'Iris Safari');
+assert.equal(refused.country, 'US');
+const safariSeen = (await rpc(admin, 'admin_user', { p_user: safari.id })).devices[0];
+assert.deepEqual([safariSeen.event, safariSeen.country, safariSeen.timezone], ['login', 'GH', 'Africa/Accra']);
+const allowedKeys = await rpc(admin, 'admin_allow_device', { p_event: refused.id, p_note: 'identical phones' });
+assert.ok(allowedKeys.allowed >= 2);
+lv2 = await verify(twin, { ip: '102.176.9.2', components: iphone('chrome') });
+assert.equal(lv2.ok, true);
+ok('an admin can allow a refused device (e.g. two identical phones)');
+
+// ---------------------------------------------------------------------------
+console.log('\nAdmin dashboard');
+await expectError(rpc(kwame, 'admin_overview'), 'forbidden');
+const ov = await rpc(admin, 'admin_overview');
+assert.ok(Number(ov.users) >= 12 && Number(ov.deposited) > 0 && Number(ov.withdrawn) > 0, JSON.stringify(ov));
+assert.ok(Number(ov.auto_confirmed_today) >= 4 && Number(ov.pending_deposits) >= 2);
+const adeps = await rpc(admin, 'admin_deposits', { p_status: 'completed', p_search: 'kwame' });
+assert.ok(adeps.length >= 4 && adeps.every((d) => d.status === 'completed' && d.player === 'Kwame Mensah'));
+assert.ok(adeps.some((d) => d.confirmed_via === 'sms' && d.sms?.body));
+const open = await rpc(admin, 'admin_deposits', { p_status: 'open' });
+assert.ok(open.length >= 2 && open.every((d) => ['awaiting_payment', 'pending'].includes(d.status)));
+const asms = await rpc(admin, 'admin_sms', { p_status: 'all' });
+assert.ok(asms.counts.matched >= 4 && asms.counts.ignored === 2 && asms.rows.length >= 7);
+const found = await rpc(admin, 'admin_users', { p_search: '024 444 0000' });
+assert.deepEqual(found.users.map((u) => u.name), ['Kwame Mensah']);
+const twinDetail = await rpc(admin, 'admin_user', { p_user: twin.id });
+assert.ok(twinDetail.linked.some((l) => l.name === 'Iris Safari' && l.reasons.includes('device')));
+const balanceBefore = Number((await rpc(kwame, 'me')).balance);
+const adj = await rpc(admin, 'admin_adjust_wallet', { p_user: kwame.id, p_amount: 5, p_note: 'Goodwill credit' });
+assert.equal(Number(adj.balance), balanceBefore + 5);
+await expectError(rpc(admin, 'admin_adjust_wallet', { p_user: kwame.id, p_amount: -100000, p_note: 'Too much' }), 'insufficient_funds');
+await expectError(rpc(admin, 'admin_adjust_wallet', { p_user: kwame.id, p_amount: 5, p_note: '' }), 'note_required');
+ok('overview, deposit / SMS / user lists, linked accounts and wallet adjustments');
+
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'withdraw_hours', p_value: '{"start": 18, "end": 9}' }), 'invalid_setting_value');
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'referral_target', p_value: '2.5' }), 'invalid_setting_value');
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'momo_accounts', p_value: '{"mtn": {"number": "12"}}' }), 'invalid_setting_value');
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'no_such_setting', p_value: '1' }), 'invalid_setting');
+const upd = await rpc(admin, 'admin_update_setting', { p_key: 'withdraw_limits', p_value: '{"min": 50, "max": 5000, "fee_rate": 0.025}' });
+assert.equal(upd.value.fee_rate, 0.025);
+assert.ok((await rpc(admin, 'admin_settings')).some((s) => s.key === 'device_lock_mode' && s.value === 'strict'));
+await rpc(admin, 'admin_save_promo', { p_code: 'launch25', p_reward: 25, p_max_redemptions: 100 });
+assert.ok((await rpc(admin, 'admin_promos')).some((p) => p.code === 'LAUNCH25' && Number(p.reward) === 25));
+const pools = await rpc(admin, 'admin_pools');
+const pool = await rpc(admin, 'admin_update_pool', { p_id: pools[0].id, p_daily_rate: 0.011, p_term_days: 7, p_min_stake: 100, p_max_stake: null, p_capacity: 100000, p_active: true });
+assert.equal(Number(pool.daily_rate), 0.011);
+ok('settings are checked before they change; promo codes and pools can be edited');
+
+await rpc(admin, 'admin_update_user', { p_user: kwame.id, p_status: 'suspended' });
+await expectError(rpc(kwame, 'claim_check_in'), 'account_suspended');
+await expectError(rpc(admin, 'admin_update_user', { p_user: admin.id, p_role: 'player' }), 'cannot_change_self');
+await rpc(admin, 'admin_update_user', { p_user: kwame.id, p_status: 'active' });
+await expectError(rpc(kwame, 'claim_check_in'), 'device_not_verified');
+ok('suspending a player ends their sessions; admins cannot demote themselves');
+
+// ---------------------------------------------------------------------------
+console.log('\nRunning the payments migration again');
+// Two accounts made on one phone (two browsers) before device signatures existed.
+const oldA = await signup({ name: 'Old Safari', phone: '+233245559001', ip: '41.70.0.1' });
+const oldB = await signup({ name: 'Old Chrome', phone: '+233245559002', ip: '41.70.0.2' });
+const oldPhone = { screen: [390, 844] };
+await q(`update public.device_events set components = $2, sig = null, hw_sig = null where user_id = $1`, [oldA.id, JSON.stringify(iphone('safari', oldPhone))]);
+await q(`update public.device_events set components = $2, sig = null, hw_sig = null, created_at = now() + interval '1 minute' where user_id = $1`, [oldB.id, JSON.stringify(iphone('chrome', oldPhone))]);
+const { readFileSync } = await import('node:fs');
+await db.exec(readFileSync(new URL('../migrations/20261103180000_payments_admin.sql', import.meta.url), 'utf8'));
+assert.equal((await rpc(oldA, 'me')).session_verified, true);
+assert.equal((await rpc(oldB, 'me')).session_verified, false);
+lv2 = await verify(oldB, { did: oldB.did, fp: oldB.fp, hw: oldB.hw, ip: '41.70.0.2', components: iphone('chrome', oldPhone), session: oldB.session });
+assert.equal(lv2.reason, 'device_taken');
+ok('it runs twice safely, and links devices used by two older accounts to the first one');
+
+// Ledger still matches every balance
+const [{ bad: bad2 }] = await q(`
+  select count(*)::int as bad from public.wallets w
+   where w.balance <> coalesce((select sum(amount) from public.wallet_transactions t where t.user_id = w.user_id), 0)`);
+assert.equal(bad2, 0);
+ok('every wallet balance still equals the sum of its ledger');
 
 console.log(`\nAll ${passed} checks passed.`);
