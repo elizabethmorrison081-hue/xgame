@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { isDifficulty, type Difficulty } from '@/components/games/bottle-physics';
 import { rpc, setSessionLostHandler } from '@/lib/api';
 import { verifyDeviceOnce } from '@/lib/device/verify';
 import { num } from '@/lib/money';
@@ -39,10 +39,16 @@ export type Settings = {
   withdrawHours: { start: number; end: number };
   /** Times bonus money must be bet before it can be withdrawn (0 = no lock). */
   bonusWagering: number;
-  /** Stakes per round, and the house edge (share of the stakes kept on average; null if not set). */
-  gameLimits: Record<'aviator' | 'red_or_black' | 'bottle_flip', { min: number; max: number; edge: number | null }>;
+  /**
+   * Stakes per round and each game's odds: the win chance (Aviator: of flying past 2x; Bottle
+   * Flip: that an upright landing stays standing), what a win pays and Bottle Flip's difficulty.
+   */
+  gameLimits: Record<GameKey, GameLimits>;
   supportContacts: { whatsapp: string; telegram: string; liveChatUrl: string };
 };
+
+export type GameKey = 'aviator' | 'red_or_black' | 'bottle_flip';
+export type GameLimits = { min: number; max: number; winChance: number; payout: number; difficulty: Difficulty };
 
 const DEFAULT_SETTINGS: Settings = {
   fxGhsPerUsd: 14.6,
@@ -63,9 +69,9 @@ const DEFAULT_SETTINGS: Settings = {
   withdrawHours: { start: 0, end: 24 },
   bonusWagering: 0,
   gameLimits: {
-    aviator: { min: 1, max: 1000, edge: null },
-    red_or_black: { min: 1, max: 5000, edge: null },
-    bottle_flip: { min: 1, max: 2000, edge: null },
+    aviator: { min: 1, max: 1000, winChance: 0.485, payout: 2, difficulty: 'normal' },
+    red_or_black: { min: 1, max: 5000, winChance: 0.5, payout: 1.9, difficulty: 'normal' },
+    bottle_flip: { min: 1, max: 2000, winChance: 0.475, payout: 2, difficulty: 'normal' },
   },
   supportContacts: { whatsapp: '', telegram: '', liveChatUrl: '' },
 };
@@ -79,9 +85,16 @@ function parseSettings(raw: Raw): Settings {
     min: num(obj(v).min, fallback.min),
     max: num(obj(v).max, fallback.max),
   });
-  const game = (v: unknown, fallback: { min: number; max: number }) => {
-    const edge = obj(v).edge;
-    return { ...limits(v, fallback), edge: typeof edge === 'number' && Number.isFinite(edge) ? edge : null };
+  // Before the odds migration a game only had a house edge; its win chance and payout follow from it.
+  const game = (key: GameKey, v: unknown): GameLimits => {
+    const g = obj(v);
+    const fallback = d.gameLimits[key];
+    const edge = typeof g.edge === 'number' ? g.edge : null;
+    const winChance =
+      typeof g.win_chance === 'number' ? g.win_chance : edge === null || key === 'red_or_black' ? fallback.winChance : (1 - edge) / 2;
+    const payout =
+      typeof g.payout === 'number' ? g.payout : key === 'red_or_black' && edge !== null ? Math.round(200 * (1 - edge)) / 100 : fallback.payout;
+    return { ...limits(g, fallback), winChance, payout, difficulty: isDifficulty(g.difficulty) ? g.difficulty : 'normal' };
   };
   const momo = obj(raw.momo_accounts);
   const account = (key: 'mtn' | 'telecel' | 'at') => ({
@@ -119,9 +132,9 @@ function parseSettings(raw: Raw): Settings {
     withdrawHours: { start: num(hours.start, d.withdrawHours.start), end: num(hours.end, d.withdrawHours.end) },
     bonusWagering: num(raw.bonus_wagering, d.bonusWagering),
     gameLimits: {
-      aviator: game(games.aviator, d.gameLimits.aviator),
-      red_or_black: game(games.red_or_black, d.gameLimits.red_or_black),
-      bottle_flip: game(games.bottle_flip, d.gameLimits.bottle_flip),
+      aviator: game('aviator', games.aviator),
+      red_or_black: game('red_or_black', games.red_or_black),
+      bottle_flip: game('bottle_flip', games.bottle_flip),
     },
     supportContacts: {
       whatsapp: String(support.whatsapp ?? ''),
@@ -131,7 +144,22 @@ function parseSettings(raw: Raw): Settings {
   };
 }
 
-type Online = { total: number; games: Record<string, number> };
+type Counts = { total: number; games: Record<string, number> };
+/** Players online and per game (slug). For admins these are the real numbers, and `shown` is what players see. */
+export type Online = Counts & { real?: boolean; shown?: Counts };
+
+function parseCounts(v: unknown): Counts {
+  const games = obj(obj(v).games);
+  return { total: num(obj(v).total), games: Object.fromEntries(Object.entries(games).map(([k, n]) => [k, num(n)])) };
+}
+
+function parseOnline(v: unknown): Online {
+  const raw = obj(v);
+  return raw.real === true ? { ...parseCounts(raw), real: true, shown: parseCounts(raw.shown) } : parseCounts(raw);
+}
+
+/** How often the app reports in (and refreshes the player counts). */
+const HEARTBEAT_MS = 15_000;
 
 type AppState = {
   /** The signed-in player, once loaded and the device check has passed. */
@@ -173,8 +201,8 @@ export const PUBLIC_PAGES = ['/login', '/signup', '/about', '/support'];
 
 /**
  * Loads the signed-in player for every app screen: profile, live wallet balance, public
- * settings and who's online. Sends the visitor back to the login page if the session is
- * gone, the device check fails or the account is suspended.
+ * settings and how many are playing. Sends the visitor back to the login page if the session
+ * is gone, the device check fails or the account is suspended.
  */
 export function AppProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -184,7 +212,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [balance, setBalanceState] = useState<number | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [online, setOnline] = useState<Online>({ total: 0, games: {} });
-  const presence = useRef<RealtimeChannel | null>(null);
+  const heartbeat = useRef<(() => void) | null>(null);
   const pathRef = useRef(pathname);
   const leaving = useRef(false);
 
@@ -282,35 +310,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [userId]);
 
-  // Who's online and which game they're on (Supabase Realtime Presence).
+  // Who's playing: the app tells the server which game screen it's on and gets back the counts
+  // to show, every 15 s while the app is in view and on every screen change.
   useEffect(() => {
     if (!userId) return;
-    const supabase = createClient();
-    const channel = supabase.channel('apex:online', { config: { presence: { key: userId } } });
-    channel
-      .on('presence', { event: 'sync' }, () => {
-        const state = channel.presenceState<{ g?: string | null }>();
-        const games: Record<string, number> = {};
-        const keys = Object.keys(state);
-        for (const key of keys) {
-          const playing = new Set(state[key].map((meta) => meta.g).filter((g): g is string => Boolean(g)));
-          playing.forEach((g) => (games[g] = (games[g] ?? 0) + 1));
-        }
-        setOnline({ total: keys.length, games });
-      })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') void channel.track({ g: gameFromPath(pathRef.current) });
-      });
-    presence.current = channel;
+    let alive = true;
+    const beat = () => {
+      rpc<unknown>('players_now', { p_game: gameFromPath(pathRef.current) }).then(
+        (data) => alive && setOnline(parseOnline(data)),
+        () => {},
+      );
+    };
+    const onVisible = () => document.visibilityState === 'visible' && beat();
+    heartbeat.current = beat;
+    beat();
+    const id = setInterval(() => document.visibilityState === 'visible' && beat(), HEARTBEAT_MS);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
-      presence.current = null;
-      void supabase.removeChannel(channel);
+      alive = false;
+      heartbeat.current = null;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [userId]);
 
   useEffect(() => {
     pathRef.current = pathname;
-    void presence.current?.track({ g: gameFromPath(pathname) });
+    heartbeat.current?.();
   }, [pathname]);
 
   const signOut = useCallback(async () => {

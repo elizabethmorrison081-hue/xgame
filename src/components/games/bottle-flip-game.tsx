@@ -10,12 +10,14 @@ import { formatMoney, num } from '@/lib/money';
 import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
 import {
   BOTTLE,
+  DIFFICULTY,
   MAX_LIFT,
   REST,
   STEP_MS,
   WORLD,
   baseCenter,
   corners,
+  isDifficulty,
   launchBody,
   lyingAngle,
   normalize,
@@ -25,13 +27,14 @@ import {
   surfaceUnder,
   toppleFrame,
   type Body,
+  type Difficulty,
   type Launch,
 } from './bottle-physics';
 import { BOTTLE_FLIP, BOTTLE_FLIP_MUSIC, BOTTLE_FLIP_PRELOAD } from './game-sounds';
 import { StakeInput } from './stake-input';
 
-const PAYOUT = 2;
 const STILL: Body = { x: REST.x, y: REST.y, angle: 0, vx: 0, vy: 0, va: 0 };
+const showRate = (rate: number) => String(Number(rate.toFixed(2)));
 
 type Phase = 'idle' | 'dragging' | 'flying' | 'settling' | 'toppling' | 'sliding' | 'falling' | 'result';
 type Outcome = { won: boolean; title: string; detail: string; amount: number };
@@ -56,9 +59,14 @@ export function BottleFlipGame() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState('');
   const [stats, setStats] = useState<Stats>({ played: 0, won: 0, streak: 0, best: 0 });
-  // Chance that a bottle that lands upright stays standing: from the server, else the settings.
-  const [serverStay, setServerStay] = useState<number | null>(null);
-  const stayChance = serverStay ?? (limits.edge === null ? null : (1 - limits.edge) / 2);
+  // The odds from the server when this page opened, else the settings: the chance an upright
+  // landing stays standing, what a win pays, and how clean a landing must be (the server
+  // replays every flick at this difficulty).
+  const [server, setServer] = useState<{ stay: number; rate: number; difficulty: Difficulty } | null>(null);
+  const stayChance = server?.stay ?? limits.winChance;
+  const payout = server?.rate ?? limits.payout;
+  const difficulty = server?.difficulty ?? limits.difficulty;
+  const tolerance = DIFFICULTY[difficulty];
 
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ startX: number; startY: number; samples: { t: number; x: number; y: number }[] } | null>(null);
@@ -84,10 +92,16 @@ export function BottleFlipGame() {
 
   useEffect(() => {
     if (!profile) return;
-    rpc<{ stats: Stats; stay_chance?: number }>('bottle_flip_state')
+    rpc<{ stats: Stats; stay_chance?: number; rate?: number; difficulty?: string }>('bottle_flip_state')
       .then((state) => {
         setStats(state.stats);
-        if (typeof state.stay_chance === 'number') setServerStay(state.stay_chance);
+        if (state.stay_chance !== undefined) {
+          setServer({
+            stay: num(state.stay_chance),
+            rate: num(state.rate, 2),
+            difficulty: isDifficulty(state.difficulty) ? state.difficulty : 'normal',
+          });
+        }
       })
       .catch(() => {});
   }, [profile]);
@@ -277,7 +291,7 @@ export function BottleFlipGame() {
       carry += dt;
       while (carry >= STEP_MS) {
         carry -= STEP_MS;
-        const step = stepFlight(b, STEP_MS);
+        const step = stepFlight(b, STEP_MS, tolerance);
         b = step.body;
         if (step.landing) {
           setBody(b);
@@ -459,8 +473,9 @@ export function BottleFlipGame() {
           <StakeInput value={stake} onChange={setStake} quick={[2, 5, 10, 20]} min={limits.min} max={limits.max} disabled={busy} />
           <div className="flex-1 flex flex-col gap-1">
             <Row label="Stake" value={`${formatMoney(stake)} GHS`} />
-            <Row label="Standing pays" value={`${PAYOUT}x`} tone="text-primary" />
-            <Row label="Possible win" value={`${formatMoney(stake * PAYOUT)} GHS`} tone="text-primary" />
+            <Row label="Standing pays" value={`${showRate(payout)}x`} tone="text-primary" />
+            <Row label="Possible win" value={`${formatMoney(Math.round(stake * payout * 100) / 100)} GHS`} tone="text-primary" />
+            <Row label="Difficulty" value={tolerance.label} />
           </div>
         </div>
         {error && <p className="font-body-sm text-body-sm text-error text-center">{error}</p>}
@@ -476,12 +491,12 @@ export function BottleFlipGame() {
           <li>Set your stake.</li>
           <li>Put your finger on the scene and swipe up: the bottle rises with your finger.</li>
           <li>Let go to flip it. Your stake is placed when the bottle leaves your hand.</li>
-          <li>Lands upright and stays standing: you win {PAYOUT}x. Falls over, or slips off the table: you lose the stake.</li>
-          {stayChance !== null && (
-            <li>
-              An upright landing can still wobble and tip over: about {Math.round(stayChance * 100)} in 100 stay standing.
-            </li>
-          )}
+          <li>Lands upright and stays standing: you win {showRate(payout)}x. Falls over, or slips off the table: you lose the stake.</li>
+          <li>
+            Difficulty {tolerance.label}: the bottle must land within {tolerance.lean}° of upright, spinning slowly, away from the
+            table&apos;s ends.
+          </li>
+          <li>An upright landing can still wobble and tip over: about {Math.round(stayChance * 100)} in 100 stay standing.</li>
         </ol>
         <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
           A steady, medium flick gives one clean turn. Every flip is replayed on our server from your swipe to settle it.

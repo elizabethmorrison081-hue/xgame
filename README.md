@@ -2,16 +2,20 @@
 
 Next.js + Tailwind CSS build of the Stitch project "Crypto Gaming Investment Platform", rebranded as
 XGAME and backed by Supabase: accounts, a wallet ledger, server-settled games, daily rewards,
-referrals, staking pools, deposits and withdrawals. No demo balances or placeholder data: every
-number on screen comes from the database.
+referrals, investment plans, deposits and withdrawals. No demo balances: every amount on screen comes
+from the database. The one simulated thing is the crowd players see on the games (see "Players
+online" below); admins always see the real numbers.
 
 ## Set up
 
 1. `npm install`
 2. **Create the database.** Supabase Dashboard → SQL Editor → paste and run each file in
    `supabase/migrations`, oldest first (or `supabase db push` with the CLI):
-   `20261031120000_apex_backend.sql` (the backend), then `20261102150000_xgame_brand.sql`
-   (XGAME names and `XGAME-` invite codes; old `APEX-` invite codes keep working).
+   `20261031120000_apex_backend.sql` (the backend), `20261102150000_xgame_brand.sql` (XGAME names and
+   `XGAME-` invite codes; old `APEX-` invite codes keep working), `20261103180000_payments_admin.sql`
+   (MoMo SMS deposits, withdrawal rules, the admin dashboard), `20261104120000_house_edge.sql` and
+   `20261107120000_plans_crowds_odds.sql` (game odds, the simulated crowd, investment plans). Paste a
+   new migration before deploying the app that needs it.
 3. **Add the server key.** Supabase Dashboard → Project Settings → API Keys → Secret keys, and put it in
    `.env.local` as `SUPABASE_SECRET_KEY=...` (see `.env.example`). It stays on the server; sign-up,
    the device check and Bottle Flip need it.
@@ -24,7 +28,7 @@ number on screen comes from the database.
    ```sql
    update public.profiles set role = 'admin' where phone = '+233241234567';
    ```
-   The **Admin queue** then appears on your Profile screen.
+   **Admin** then appears on your Profile screen.
 7. Set where players pay (until these are set, the payment methods show as unavailable):
    ```sql
    update public.app_settings set value = '{"mtn": {"number": "0240000000", "name": "XGAME Ltd"},
@@ -45,7 +49,7 @@ Promo codes: `insert into public.promo_codes (code, reward, max_redemptions) val
 | `/team` | My Team: refer & earn, reached only from the Home dashboard |
 | `/games/aviator`, `/games/red-or-black`, `/games/bottle-flip` | The playable games, with real stakes |
 | `/deposit`, `/withdraw`, `/profile`, `/about`, `/support` | Pushed screens |
-| `/admin` | Confirm deposits and pay out withdrawals (admins only) |
+| `/admin` | Admin dashboard (admins only): what is waiting (withdrawals to pay, deposits to check), today's money in and out, and a section each for withdrawals, deposits, payment SMS, players, devices, games, investment plans, rewards and settings (`/admin?s=games`, ...) |
 
 Signed-out visitors can open `/login`, `/signup`, `/about` and `/support`; everything else redirects
 to `/login` (`src/proxy.ts`).
@@ -109,27 +113,42 @@ ledger (`wallet_transactions`), and the wallet updates live in the app via Supab
   rejecting or cancelling refunds it. A completed deposit is required before the first withdrawal
   (`withdraw_requires_deposit`).
 - **Games** are settled in the database: Aviator rounds are shared by all players, with the crash
-  point hidden until the plane flies away; Red or Black draws each card from a freshly shuffled deck;
-  Bottle Flip replays the player's swipe on the server.
-- **House edge**: each game keeps a set share of the stakes on average, the `edge` of each game
-  in `game_limits` (Admin > Settings > Game stakes, 0 to 25%). It's the same for every player and
-  stake, and players see the payouts.
-  - Aviator (default 3%): crash points are (1 − edge) / (1 − u), so any cash-out pays back
-    1 − edge on average.
-  - Red or Black (default 5%): a right guess pays 2 × (1 − edge), i.e. 1.9×.
-  - Bottle Flip (default 5%): an upright landing stays standing (1 − edge) ÷ 2 of the time and
-    tips over otherwise, so even a perfect flipper gets back at most 1 − edge. Staying up pays 2×.
+  point hidden until the plane flies away; Red or Black is won with the game's win chance and shows
+  a card of the colour that came up; Bottle Flip replays the player's swipe on the server.
+- **Game odds** (Admin > Games, the `game_limits` setting): each game has a win chance, the same for
+  every player and stake, and the games show it to players with what a win pays.
+  - Aviator: the chance a round flies past 2x (default 48.5%). Crash points are 2c / (1 − u), so the
+    plane reaches any x with a chance of 2c / x and players get back 2c of their stakes on average.
+  - Red or Black: the chance a guess is right (default 50%) and what it pays (default 1.9×).
+  - Bottle Flip: the landing difficulty (Easy, Normal, Hard, Expert: how straight the bottle must
+    land; the app server replays each flick at it), the chance an upright landing stays standing
+    (default 47.5%) and what that pays (default 2×).
 
-  Run `supabase/migrations/20261104120000_house_edge.sql` once to switch this on.
+  The difficulty buttons fill in the win chance for Aviator and Red or Black. The screen shows what
+  players get back on average and warns when the house would lose money.
 - **Free Money**: daily check-in streak, daily tasks counted from real rounds, promo codes.
 - **My Team**: a referred friend qualifies after a deposit and one game round; every 10 qualified
   friends unlock the bonus.
-- **Invest**: stakes accrue yield continuously (compounding for the Gaming Vault), can be harvested
-  any time, and return the stake at maturity (a scheduled job with pg_cron, or when the player next
-  opens Invest).
+- **Invest** (as in Kinetic): the admin creates plans in Admin > Investment plans: a price, a daily
+  income and a number of days (total return = daily income × days), a tier (Primary, Intermediate,
+  Advanced: the tabs players see), an icon, an optional badge and a limit per player. Players pay the
+  price from their balance and get the daily income every 24 hours after buying, for the plan's days
+  (a scheduled job with pg_cron every minute, or when the player next opens Invest). Editing a plan
+  changes it for new buyers only. The old staking pools take no new stakes.
 
-Rates, limits, rewards and contacts live in `public.app_settings` and `public.investment_pools` /
-`public.daily_tasks`; change them there, no deploy needed. The lobby's game list is `public.games`
+## Players online
+
+The app reports which screen it is on every 15 seconds (`players_now`). Players are shown a
+simulated crowd on top of the real players: on each game between `simulated_players.min` and `max`
+(Admin > Games, 120 to 850 by default), busiest in the evening and quietest before dawn in platform
+time, with Aviator always the busiest. The lobby's "today" counts and Aviator's bet list (masked
+names, stakes and cash-outs that follow the real flight) include it. Everyone sees the same numbers
+at the same moment. It is worked out on the server and never touches a wallet or the ledger.
+Admins see only the real numbers (players with the app open in the last 75 seconds) and, in
+Admin > Games, what players are shown. Turning the setting off shows everyone the real numbers.
+
+Rates, limits, rewards and contacts live in `public.app_settings`, `public.investment_plans` and
+`public.daily_tasks` (most of them in the Admin dashboard); no deploy needed. The lobby's game list is `public.games`
 (only games with a page in the app: Aviator, Red or Black, Bottle Flip), and the Home banner shows
 the daily check-in bonus from `check_in_rewards`. Support's WhatsApp / Telegram / live chat buttons
 switch on once `support_contacts` is filled in.
@@ -138,14 +157,14 @@ switch on once `support_contacts` is filled in.
 
 - `npm run dev`, `npm run build`, `npm run start`, `npm run lint`
 - `npm run test:db`: runs the migration in an in-process Postgres and checks sign-up and device
-  rules, RLS, the ledger, games, rewards, referrals, payments, staking, the admin dashboard and the
-  game list, and each game's house edge (64 checks).
+  rules, RLS, the ledger, games and their odds, rewards, referrals, payments, investment plans, the
+  simulated crowd, the admin dashboard and the game list (81 checks).
 - `npm run test:sms`: reads real MTN, Telecel and AT payment SMS. `npm run test:geo`: how a
   visitor's country is read from headers and addresses (add `-- --live` to ask the lookup services).
 - `npm run fonts`: re-downloads the icon font after adding a name to `src/components/icon-names.ts`.
 
 Code: `src/app` (routes and API handlers), `src/components` (a folder per screen),
-`src/components/app/app-provider.tsx` (signed-in player, live balance, settings, who's online),
+`src/components/app/app-provider.tsx` (signed-in player, live balance, settings, players online),
 `src/lib` (API calls, device checks, phone and money helpers), `src/utils/supabase` (clients),
 `supabase/` (migration and tests).
 
@@ -177,5 +196,4 @@ Code: `src/app` (routes and API handlers), `src/components` (a folder per screen
   "+500% Welcome Bonus" banner became the real check-in bonus; and claims the backend doesn't back up
   (custody guarantee, "NFT booster", "Most Popular", "Instant", "within 15 minutes") were replaced
   with what actually happens.
-- Still as in the Stitch scripts: the Home "Live" ticker only shows its row every third step; the
-  Yield Streamer countdown now counts down to your next maturing stake.
+- Still as in the Stitch scripts: the Home "Live" ticker only shows its row every third step.

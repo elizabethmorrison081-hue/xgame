@@ -11,8 +11,20 @@ import { BTN_PRIMARY, Card, ErrorNote, Field, INPUT, Loading, Toggle, useLoad } 
 
 export type SettingRow = { key: string; value: unknown; is_public: boolean; description: string | null; updated_at: string };
 
-type Values = Record<string, unknown>;
+export type Values = Record<string, unknown>;
 type GroupProps = { s: Values; saved: boolean; onSaved: () => void };
+
+/** The settings forms; each dashboard section shows some of them. */
+export type SettingsGroup = 'momo' | 'crypto' | 'withdraw' | 'rewards' | 'support' | 'security';
+
+const GROUP_KEYS: Record<SettingsGroup, string[]> = {
+  momo: ['momo_accounts', 'deposit_methods', 'deposit_limits', 'momo_match'],
+  crypto: ['crypto_addresses', 'crypto_deposit_min_usd', 'fx_ghs_per_usd'],
+  withdraw: ['withdraw_limits', 'withdraw_hours', 'withdraw_requires_deposit', 'bonus_wagering'],
+  rewards: ['check_in_rewards', 'referral_target', 'referral_bonus'],
+  support: ['support_contacts'],
+  security: ['signup_country_match', 'signup_max_per_ip_per_day', 'platform_timezone'],
+};
 
 const LABELS: Record<string, string> = {
   momo_accounts: 'MoMo accounts',
@@ -29,24 +41,24 @@ const LABELS: Record<string, string> = {
   check_in_rewards: 'Check-in rewards',
   referral_target: 'Friends needed',
   referral_bonus: 'Referral bonus',
-  game_limits: 'Game stakes',
+  game_limits: 'Game settings',
+  simulated_players: 'Simulated players',
   support_contacts: 'Support contacts',
   signup_max_per_ip_per_day: 'Sign-ups per network',
   signup_country_match: 'Phone country check',
   platform_timezone: 'Time zone',
 };
 
-const GAMES: Record<string, string> = { aviator: 'Aviator', red_or_black: 'Red or Black', bottle_flip: 'Bottle Flip' };
 const CONTACTS: Record<string, { label: string; placeholder: string }> = {
   whatsapp: { label: 'WhatsApp number', placeholder: '+233 24 123 4567' },
   telegram: { label: 'Telegram', placeholder: '@xgame_support or https://t.me/…' },
   live_chat_url: { label: 'Live chat link', placeholder: 'https://…' },
 };
 
-const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+export const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+export const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 /** A typed number, or NaN when empty (the server refuses it, so nothing half-typed is saved). */
-const parse = (t: string) => (t.trim() === '' ? NaN : Number(t));
+export const parse = (t: string) => (t.trim() === '' ? NaN : Number(t));
 
 /** JSON with object keys sorted, to compare values whatever order the database returns. */
 function stable(v: unknown): string {
@@ -61,7 +73,7 @@ function stable(v: unknown): string {
 }
 
 /** Saves the settings in `entries` that differ from what was loaded. */
-function useSave(s: Values, onSaved: () => void) {
+export function useSave(s: Values, onSaved: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const save = useCallback(
@@ -90,32 +102,42 @@ function useSave(s: Values, onSaved: () => void) {
   return { busy, error, save };
 }
 
-export function SettingsPanel() {
+const GROUP_VIEWS: Record<SettingsGroup, (props: GroupProps) => ReactNode> = {
+  momo: MomoSettings,
+  crypto: CryptoSettings,
+  withdraw: WithdrawSettings,
+  rewards: RewardSettings,
+  support: SupportSettings,
+  security: SecuritySettings,
+};
+
+/** The settings forms in `groups`, each saved on its own. */
+export function SettingsSection({ groups }: { groups: SettingsGroup[] }) {
   const { data, error, reload } = useLoad<SettingRow[]>('admin_settings');
   const [saved, setSaved] = useState('');
-  if (!data) return error ? <ErrorNote message={error} /> : <Loading rows={4} />;
+  if (!data) return error ? <ErrorNote message={error} /> : <Loading rows={2} />;
 
   const s: Values = Object.fromEntries(data.map((r) => [r.key, r.value]));
+  // A form starts again from the saved values whenever one of its settings changes.
   const stamp = (keys: string[]) => keys.map((k) => data.find((r) => r.key === k)?.updated_at ?? '').join('|');
-  const props = (id: string) => ({
-    s,
-    saved: saved === id,
-    onSaved: () => {
-      setSaved(id);
-      setTimeout(() => setSaved((c) => (c === id ? '' : c)), 2500);
-      reload();
-    },
-  });
 
   return (
     <div className="flex flex-col gap-space-md">
-      <MomoSettings key={stamp(['momo_accounts', 'deposit_methods', 'deposit_limits', 'momo_match'])} {...props('momo')} />
-      <WithdrawSettings key={stamp(['withdraw_limits', 'withdraw_hours', 'withdraw_requires_deposit', 'bonus_wagering'])} {...props('withdraw')} />
-      <CryptoSettings key={stamp(['crypto_addresses', 'crypto_deposit_min_usd', 'fx_ghs_per_usd'])} {...props('crypto')} />
-      <RewardSettings key={stamp(['check_in_rewards', 'referral_target', 'referral_bonus'])} {...props('rewards')} />
-      <GameSettings key={stamp(['game_limits'])} {...props('games')} />
-      <SupportSettings key={stamp(['support_contacts'])} {...props('support')} />
-      <SecuritySettings key={stamp(['signup_country_match', 'signup_max_per_ip_per_day', 'platform_timezone'])} {...props('security')} />
+      {groups.map((id) => {
+        const View = GROUP_VIEWS[id];
+        return (
+          <View
+            key={`${id}:${stamp(GROUP_KEYS[id])}`}
+            s={s}
+            saved={saved === id}
+            onSaved={() => {
+              setSaved(id);
+              setTimeout(() => setSaved((c) => (c === id ? '' : c)), 2500);
+              reload();
+            }}
+          />
+        );
+      })}
       <p className="font-body-sm text-body-sm text-on-surface-variant/70 text-center">
         Changes apply on the server at once. Players see them the next time they open the app.
       </p>
@@ -123,7 +145,7 @@ export function SettingsPanel() {
   );
 }
 
-function Group({
+export function Group({
   title,
   icon,
   intro,
@@ -176,11 +198,11 @@ function Group({
   );
 }
 
-function Num({ value, onChange, step = 'any', label }: { value: string; onChange: (v: string) => void; step?: string; label?: string }) {
+export function Num({ value, onChange, step = 'any', label }: { value: string; onChange: (v: string) => void; step?: string; label?: string }) {
   return <input type="number" inputMode="decimal" step={step} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className={INPUT} />;
 }
 
-function Text({ value, onChange, placeholder, mono, label }: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; label?: string }) {
+export function Text({ value, onChange, placeholder, mono, label }: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; label?: string }) {
   return (
     <input
       type="text"
@@ -194,7 +216,7 @@ function Text({ value, onChange, placeholder, mono, label }: { value: string; on
   );
 }
 
-function Switch({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Switch({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <div className="flex items-center justify-between gap-space-sm">
       <span className="min-w-0">
@@ -441,77 +463,6 @@ function RewardSettings({ s, saved, onSaved }: GroupProps) {
           <Num value={bonus} onChange={setBonus} />
         </Field>
       </div>
-    </Group>
-  );
-}
-
-/** House edge as a percentage for the form: 0.05 -> "5". */
-const percent = (v: unknown) => text(Math.round(num(v) * 10000) / 100);
-/** A typed percentage as the stored fraction: "5" -> 0.05 (NaN when empty). */
-const fraction = (t: string) => Math.round(parse(t) * 100) / 10000;
-
-function GameSettings({ s, saved, onSaved }: GroupProps) {
-  const limits = obj(s.game_limits);
-  const [games, setGames] = useState(() =>
-    Object.fromEntries(
-      Object.entries(limits).map(([k, v]) => [
-        k,
-        // The edge only shows once the house-edge SQL has added it (before that the games ignore it).
-        { min: text(obj(v).min), max: text(obj(v).max), edge: 'edge' in obj(v) ? percent(obj(v).edge) : null },
-      ]),
-    ),
-  );
-  const withEdge = Object.values(games).some((g) => g.edge !== null);
-  const cols = withEdge ? 'grid-cols-[1fr_4.25rem_4.25rem_3.75rem]' : 'grid-cols-[1fr_5.5rem_5.5rem]';
-  const { busy, error, save } = useSave(s, onSaved);
-  const set = (k: string, change: Partial<(typeof games)[string]>) => setGames((g) => ({ ...g, [k]: { ...g[k], ...change } }));
-  return (
-    <Group
-      title="Game stakes"
-      icon="sports_esports"
-      intro={
-        withEdge
-          ? 'Smallest and largest bet per round in GHS, and the house edge: the share of all stakes the game keeps on average (0 to 25%).'
-          : 'Smallest and largest bet per round, in GHS.'
-      }
-      busy={busy}
-      error={error}
-      saved={saved}
-      onSave={() =>
-        save([
-          [
-            'game_limits',
-            Object.fromEntries(
-              Object.entries(games).map(([k, v]) => [
-                k,
-                { min: parse(v.min), max: parse(v.max), ...(v.edge === null ? {} : { edge: fraction(v.edge) }) },
-              ]),
-            ),
-          ],
-        ])
-      }
-    >
-      <div className={`grid ${cols} gap-space-xs font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider`}>
-        <span>Game</span>
-        <span>Min</span>
-        <span>Max</span>
-        {withEdge && <span>Edge %</span>}
-      </div>
-      {Object.entries(games).map(([k, v]) => (
-        <div key={k} className={`grid ${cols} items-center gap-space-xs`}>
-          <span className="font-label-md text-label-md text-on-surface">{GAMES[k] ?? k}</span>
-          <Num value={v.min} onChange={(t) => set(k, { min: t })} label={`${GAMES[k] ?? k} minimum`} />
-          <Num value={v.max} onChange={(t) => set(k, { max: t })} label={`${GAMES[k] ?? k} maximum`} />
-          {v.edge !== null && <Num value={v.edge} onChange={(t) => set(k, { edge: t })} step="0.1" label={`${GAMES[k] ?? k} house edge %`} />}
-        </div>
-      ))}
-      {withEdge && (
-        <p className="font-body-sm text-body-sm text-on-surface-variant">
-          Aviator builds the edge into where the plane flies away. Red or Black pays 2 × (1 − edge) for a right guess.
-          In Bottle Flip an upright landing stays standing (1 − edge) ÷ 2 of the time, so even a perfect flipper gets
-          back at most 1 − edge.
-        </p>
-      )}
     </Group>
   );
 }

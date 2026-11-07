@@ -24,9 +24,9 @@ function toEvent(item: FeedItem, i: number): TickerEvent {
     return {
       key: `${i}-${item.at}`,
       name: item.name,
-      action: `staked ${formatWhole(num(item.amount))} GHS`,
+      action: `invested ${formatWhole(num(item.amount))} GHS`,
       tone: 'text-secondary',
-      detail: `in ${item.pool ?? 'a pool'}`,
+      detail: `in ${item.pool ?? 'a plan'}`,
     };
   }
   const game = GAME_NAMES[item.game ?? ''] ?? 'a game';

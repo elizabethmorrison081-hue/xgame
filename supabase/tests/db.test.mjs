@@ -10,6 +10,8 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const uuid = () => crypto.randomUUID();
 let passed = 0;
 const ok = (name) => { passed++; console.log('  ✓', name); };
+// Balances are cents: compare sums rounded to cents, not with float noise (0.1 + 0.2).
+const cents = (x) => Math.round(x * 100) / 100;
 
 const db = await createDb();
 const q = async (s, p) => (await db.query(s, p)).rows;
@@ -230,7 +232,7 @@ console.log('\nBottle Flip (server-settled)');
 before = Number((await rpc(ama, 'me')).balance);
 res = await rpc(SERVICE, 'bottle_flip_settle', { p_user: ama.id, p_session: ama.session, p_stake: 2, p_won: true, p_detail: '{}' });
 assert.deepEqual([res.landed, res.tipped], [true, !res.won]);
-assert.equal(Number(res.balance), before + (res.won ? 2 : -2));
+assert.equal(Number(res.balance), cents(before + (res.won ? 2 : -2)));
 res = await rpc(SERVICE, 'bottle_flip_settle', { p_user: ama.id, p_session: ama.session, p_stake: 2, p_won: false, p_detail: '{}' });
 assert.deepEqual([res.won, res.landed, res.tipped], [false, false, false]);
 await expectError(rpc(SERVICE, 'bottle_flip_settle', { p_user: ama.id, p_session: uuid(), p_stake: 2, p_won: true, p_detail: '{}' }), 'device_not_verified');
@@ -259,7 +261,7 @@ assert.equal(queue.deposits.length, 2);
 before = Number((await rpc(ama, 'me')).balance);
 await rpc(admin, 'admin_review_deposit', { p_deposit: dep.id, p_approve: true });
 after = Number((await rpc(ama, 'me')).balance);
-assert.equal(after, before + 500);
+assert.equal(after, cents(before + 500));
 await expectError(rpc(admin, 'admin_review_deposit', { p_deposit: dep.id, p_approve: true }), 'not_pending');
 await expectError(db.query(`update public.deposits set status = 'pending' where id = $1`, [dep.id]), 'deposit_finalized');
 ok('admin approval credits the wallet exactly once; finished deposits are locked');
@@ -293,7 +295,7 @@ let wd = await rpc(ama, 'request_withdrawal', { p_amount: 100 });
 assert.deepEqual([wd.method, wd.destination, wd.account_name], ['mtn', '0241234567', 'Ama Owusu']);
 assert.equal(Number(wd.fee), 1);
 assert.equal(Number(wd.net_amount), 99);
-assert.equal(Number(wd.balance), before - 100);
+assert.equal(Number(wd.balance), cents(before - 100));
 await expectError(rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0551234567', p_name: 'Ama Owusu' }), 'withdrawal_pending');
 wd = await rpc(ama, 'cancel_withdrawal', { p_withdrawal: wd.id });
 assert.equal(Number(wd.balance), before);
@@ -305,7 +307,7 @@ assert.equal(Number((await rpc(ama, 'me')).balance), before);
 await rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0241234567', p_name: 'Ama Owusu' });
 const wd3 = await rpc(ama, 'request_withdrawal', { p_amount: 30 });
 await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: wd3.id, p_paid: true, p_payout_reference: 'MOMO-1' });
-assert.equal(Number((await rpc(ama, 'me')).balance), before - 30);
+assert.equal(Number((await rpc(ama, 'me')).balance), cents(before - 30));
 await expectError(db.query(`update public.withdrawals set status = 'rejected' where id = $1`, [wd3.id]), 'withdrawal_finalized');
 ok('withdrawals go to the saved payout account; held, refunded on cancel/reject, locked once paid');
 
@@ -327,14 +329,16 @@ const roundId = av.round.id;
 before = Number((await rpc(ama, 'me')).balance);
 let bet = await rpc(ama, 'aviator_bet', { p_slot: 0, p_amount: 10 });
 assert.equal(bet.bet.status, 'placed');
-assert.equal(Number(bet.balance), before - 10);
+assert.equal(Number(bet.balance), cents(before - 10));
 await expectError(rpc(ama, 'aviator_bet', { p_slot: 0, p_amount: 10 }), 'slot_busy');
 await rpc(ama, 'aviator_bet', { p_slot: 1, p_amount: 5, p_auto_cashout: 1.5 });
 const kbet = await rpc(kofi, 'aviator_bet', { p_slot: 0, p_amount: 2 });
 av = await rpc(kofi, 'aviator_state');
-assert.equal(av.bets.length, 3);
+// Players also see simulated bettors (ids from 10^12, see "Simulated crowds" below).
+assert.equal(av.bets.filter((b) => b.id < 1e12).length, 3);
 assert.ok(av.bets.every((b) => /^[a-z]\*\*\*\d$/.test(b.user)));
 assert.equal(av.bets.filter((b) => b.mine).length, 1);
+assert.ok(av.bets[0].mine, 'the player’s own bet comes first');
 ok('bets join the round in its betting window; other players show as masked handles');
 
 // Cancel before take-off refunds
@@ -398,12 +402,14 @@ assert.ok(median > 1.8 && median < 2.08, `median ${median}`);
 assert.ok(back > 0.935 && back < 1.005, `cashing out at 2x pays back ${back}`);
 ok(`crash points: ${(instant * 100).toFixed(2)}% instant, median ${Number(median).toFixed(2)}x, cashing out at 2x pays back ${(back * 100).toFixed(1)}%`);
 
-console.log('\nInvest');
+console.log('\nInvest (old staking pools)');
+// The plans migration closed the pools to new stakes; open them again to test stakes made before it.
+await db.query(`update public.investment_pools set active = true`);
 await db.query(`select public.wallet_apply($1, 2000, 'adjustment', 'test top-up')`, [ama.id]);
 await expectError(rpc(ama, 'invest_stake', { p_pool: 'starter', p_amount: 100 }), 'below_min_stake');
 before = Number((await rpc(ama, 'me')).balance);
 res = await rpc(ama, 'invest_stake', { p_pool: 'starter', p_amount: 150 });
-assert.equal(Number(res.balance), before - 150);
+assert.equal(Number(res.balance), cents(before - 150));
 let inv = await rpc(ama, 'invest_state');
 assert.equal(inv.active.length, 1);
 assert.equal(Number(inv.totals.invested), 150);
@@ -704,37 +710,232 @@ await expectError(rpc(kwame, 'claim_check_in'), 'device_not_verified');
 ok('suspending a player ends their sessions; admins cannot demote themselves');
 
 // ---------------------------------------------------------------------------
-console.log('\nHouse edge');
+console.log('\nGame odds');
+// The old house edges (3% Aviator, 5% the others) became win chances and payouts.
 const gameLimits = (await rpc(admin, 'admin_settings')).find((s) => s.key === 'game_limits').value;
-assert.deepEqual([gameLimits.aviator.edge, gameLimits.red_or_black.edge, gameLimits.bottle_flip.edge], [0.03, 0.05, 0.05]);
-const rbEdge = (edge) => JSON.stringify({ ...gameLimits, red_or_black: { ...gameLimits.red_or_black, edge } });
-for (const bad of [0.3, -0.01, '5%']) {
-  await expectError(rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: rbEdge(bad) }), 'invalid_setting_value');
-}
-await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: rbEdge(0.03) });
-assert.equal(Number((await rpc(ama, 'rb_state')).rate), 1.94);
-await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: JSON.stringify(gameLimits) });
-assert.equal(Number((await rpc(ama, 'rb_state')).rate), 1.9);
+assert.deepEqual(gameLimits, {
+  aviator: { min: 1, max: 1000, win_chance: 0.485 },
+  red_or_black: { min: 1, max: 5000, win_chance: 0.5, payout: 1.9 },
+  bottle_flip: { min: 1, max: 2000, win_chance: 0.475, payout: 2, difficulty: 'normal' },
+});
+const ag = await rpc(admin, 'admin_games');
+assert.deepEqual([ag.edge.aviator, ag.edge.red_or_black, ag.edge.bottle_flip].map(Number), [0.03, 0.05, 0.05]);
 assert.equal((await rpc(ama, 'games_catalog')).find((g) => g.slug === 'red-or-black').tag, '50/50 Pick');
-ok('every game has an edge (Aviator 3%, Red or Black and Bottle Flip 5%) that the admin sets from 0 to 25%');
+ok('the house edges became win chances: Aviator 48.5% past 2x, Red or Black 50% paying 1.9x, Bottle Flip 47.5% paying 2x');
 
-// Bottle Flip: even a flick that always lands upright gets back at most 1 - edge of its stakes.
-const flipper = await signup({ name: 'Flip Tester', phone: '+233245570001', ip: '41.75.0.1' });
-await db.query(`select public.wallet_apply($1, 5000, 'adjustment', 'test top-up')`, [flipper.id]);
-assert.equal(Number((await rpc(flipper, 'bottle_flip_state')).stay_chance), 0.475);
-const FLIPS = 600;
+const withOdds = (patch) =>
+  JSON.stringify(Object.fromEntries(Object.entries(gameLimits).map(([k, v]) => [k, { ...v, ...(patch[k] ?? {}) }])));
+for (const bad of [
+  { red_or_black: { win_chance: 1.2 } }, { red_or_black: { win_chance: '50%' } }, { red_or_black: { payout: 1 } },
+  { bottle_flip: { difficulty: 'insane' } }, { aviator: { edge: 0.4 } }, { aviator: { min: 0 } },
+]) {
+  await expectError(rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds(bad) }), 'invalid_setting_value');
+}
+await expectError(db.query(`update public.app_settings set value = jsonb_set(value, '{aviator,win_chance}', '2') where key = 'game_limits'`), 'invalid_setting_value');
+ok('win chances (1% to 99%), payouts (more than 1x) and difficulties are checked, from the Admin screen or the table editor');
+
+const odds = await signup({ name: 'Odds Tester', phone: '+233245570001', ip: '41.75.0.1' });
+await db.query(`select public.wallet_apply($1, 20000, 'adjustment', 'test top-up')`, [odds.id]);
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds({ red_or_black: { win_chance: 0.3, payout: 1.8 } }) });
+let rbs = await rpc(odds, 'rb_state');
+assert.deepEqual([Number(rbs.win_chance), Number(rbs.rate)], [0.3, 1.8]);
+const ROUNDS = 400;
+let rbWins = 0;
+for (let i = 0; i < ROUNDS; i++) {
+  const pick = i % 2 ? 'red' : 'black';
+  const p = await rpc(odds, 'rb_play', { p_stake: 1, p_pick: pick });
+  assert.equal(p.color, ['H', 'D'].includes(p.card.slice(-1)) ? 'red' : 'black');
+  assert.equal(p.won, p.color === pick);
+  assert.equal(Number(p.payout), p.won ? 1.8 : 0);
+  rbWins += p.won ? 1 : 0;
+}
+// 30% expected; the bounds are four standard deviations either side.
+assert.ok(rbWins / ROUNDS > 0.208 && rbWins / ROUNDS < 0.392, `won ${rbWins}/${ROUNDS}`);
+ok(`Red or Black at a 30% win chance: ${rbWins}/${ROUNDS} rounds won, each paying 1.8x, the card always of the colour that came up`);
+
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds({ aviator: { win_chance: 0.4 } }) });
+const [{ past2 }] = await q(`select avg((public.aviator_crash_point() >= 2)::int)::float as past2 from generate_series(1, 20000)`);
+assert.ok(past2 > 0.386 && past2 < 0.414, `past 2x ${past2}`);
+ok(`Aviator at a 40% win chance: ${(past2 * 100).toFixed(1)}% of rounds flew past 2x`);
+
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds({ bottle_flip: { win_chance: 0.6, payout: 1.5, difficulty: 'hard' } }) });
+const bfs = await rpc(odds, 'bottle_flip_state');
+assert.deepEqual([Number(bfs.stay_chance), Number(bfs.rate), bfs.difficulty], [0.6, 1.5, 'hard']);
+const FLIPS = 400;
 let stayed = 0;
 for (let i = 0; i < FLIPS; i++) {
-  const f = await rpc(SERVICE, 'bottle_flip_settle', { p_user: flipper.id, p_session: flipper.session, p_stake: 1, p_won: true, p_detail: '{}' });
+  const f = await rpc(SERVICE, 'bottle_flip_settle', { p_user: odds.id, p_session: odds.session, p_stake: 1, p_won: true, p_detail: '{}' });
+  assert.equal(Number(f.payout), f.won ? 1.5 : 0);
   stayed += f.won ? 1 : 0;
 }
-// 47.5% expected; these bounds are four standard deviations wide.
-assert.ok(stayed / FLIPS > 0.395 && stayed / FLIPS < 0.555, `stayed ${stayed}/${FLIPS}`);
-const [{ paid }] = await q(`select sum(payout)::float / sum(stake)::float as paid from public.game_rounds where user_id = $1`, [flipper.id]);
-ok(`Bottle Flip: ${stayed}/${FLIPS} perfect landings stayed standing, paying back ${(paid * 100).toFixed(1)}% of the stakes (95% expected)`);
+assert.ok(stayed / FLIPS > 0.502 && stayed / FLIPS < 0.698, `stayed ${stayed}/${FLIPS}`);
+ok(`Bottle Flip at a 60% win chance and 1.5x: ${stayed}/${FLIPS} upright landings stayed standing; the difficulty reaches the game`);
+
+const results = (await rpc(admin, 'admin_games')).results;
+assert.ok(results.red_or_black.today.rounds >= ROUNDS && results.red_or_black.today.wins >= rbWins);
+assert.ok(results.bottle_flip.week.rounds >= FLIPS && Number(results.bottle_flip.week.paid) >= stayed * 1.5);
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: JSON.stringify(gameLimits) });
+rbs = await rpc(odds, 'rb_state');
+assert.deepEqual([Number(rbs.win_chance), Number(rbs.rate)], [0.5, 1.9]);
+ok('Admin > Games shows each game’s real results today and over 7 days');
 
 // ---------------------------------------------------------------------------
-console.log('\nRunning the payments migration again');
+console.log('\nSimulated crowds');
+const slugs = ['aviator', 'red-or-black', 'bottle-flip'];
+let crowd = await rpc(odds, 'players_now', { p_game: 'aviator' });
+assert.ok(slugs.every((s) => crowd.games[s] >= 120 && crowd.games[s] <= 851), JSON.stringify(crowd));
+assert.ok(crowd.total >= slugs.reduce((n, s) => n + crowd.games[s], 0));
+assert.equal(crowd.real, undefined);
+ok(`players see hundreds on every game (${slugs.map((s) => crowd.games[s]).join(', ')}) and ${crowd.total} online`);
+
+const adminCrowd = await rpc(admin, 'players_now', { p_game: 'red-or-black' });
+assert.equal(adminCrowd.real, true);
+assert.equal(adminCrowd.total, 2);
+assert.deepEqual(adminCrowd.games, { aviator: 1, 'red-or-black': 1 });
+assert.ok(adminCrowd.shown.games.aviator >= 121);
+assert.equal((await rpc(admin, 'admin_overview')).online, 2);
+ok('admins see the real players online (2, and on which game) and what players are shown');
+
+const [{ same }] = await q(`select public.players_sim('aviator', '2026-11-07 21:00+00') = public.players_sim('aviator', '2026-11-07 21:00+00') as same`);
+assert.equal(same, true);
+const [{ night, evening }] = await q(`
+  select avg(public.players_sim('aviator', d + interval '4 hours 30 minutes'))::float as night,
+         avg(public.players_sim('aviator', d + interval '21 hours'))::float as evening
+    from generate_series('2026-11-01 00:00+00'::timestamptz, '2026-11-30 00:00+00', interval '1 day') as d`);
+assert.ok(night >= 120 && evening > night * 2 && evening <= 850, `${night} at night, ${evening} in the evening`);
+const [{ busiest }] = await q(`
+  select bool_and(public.players_sim('aviator', t) > public.players_sim('red-or-black', t)
+                  and public.players_sim('red-or-black', t) >= public.players_sim('bottle-flip', t)) as busiest
+    from generate_series('2026-11-01 12:00+00'::timestamptz, '2026-11-30 12:00+00', interval '7 hours') as t`);
+assert.equal(busiest, true, 'Aviator always draws the biggest crowd');
+ok(`the crowd follows the day, the same for everyone (Aviator averages ${Math.round(night)} at 04:30 and ${Math.round(evening)} at 21:00, Accra time)`);
+
+const realRb = (await q(`select count(*)::int as n from public.game_rounds where game = 'red_or_black' and created_at > now() - interval '24 hours'`))[0].n;
+assert.equal(Number((await rpc(admin, 'games_catalog')).find((g) => g.slug === 'red-or-black').plays_24h), realRb);
+assert.ok(Number((await rpc(odds, 'games_catalog')).find((g) => g.slug === 'red-or-black').plays_24h) > realRb + 1000);
+ok('rounds played today: admins see the real count, players the crowd’s rounds as well');
+
+// A round in the air (10 s: e^0.9 = 2.45x): players see simulated bettors, the same for all of them, cashing out
+// as the plane passes their multiplier; admins see only real bets.
+const live = (await rpc(odds, 'aviator_state')).round.id;
+await db.query(`update public.aviator_rounds set crash_point = 20, betting_opens_at = now() - interval '15 seconds',
+  flight_starts_at = now() - interval '10 seconds', crash_at = now() + interval '60 seconds', ends_at = now() + interval '63 seconds' where id = $1`, [live]);
+const seenA = await rpc(odds, 'aviator_state');
+const seenB = await rpc(ama, 'aviator_state');
+const adminSees = await rpc(admin, 'aviator_state');
+const simOf = (s) => s.bets.filter((b) => b.id >= 1e12);
+assert.equal(seenA.round.id, live);
+assert.ok(simOf(seenA).length >= 20 && seenA.bets_total >= 60, `${simOf(seenA).length} rows, ${seenA.bets_total} bets`);
+assert.ok(simOf(seenA).every((b) => /^[a-z]\*\*\*\d$/.test(b.user) && !b.mine && Number(b.amount) >= 1));
+assert.ok(simOf(seenA).every((b) => b.status === 'placed' || (b.status === 'cashed' && Number(b.cashout_multiplier) <= 2.6)));
+assert.ok(simOf(seenA).some((b) => b.status === 'cashed') && seenA.bets_cashed > 0 && Number(seenA.bets_win) > 0);
+assert.deepEqual(simOf(seenB).map((b) => [b.id, b.user, b.amount]), simOf(seenA).map((b) => [b.id, b.user, b.amount]));
+assert.equal(simOf(adminSees).length, 0);
+assert.equal(adminSees.bets_total, adminSees.bets.length);
+await db.query(`update public.aviator_rounds set crash_at = now() - interval '1 second', ends_at = now() + interval '2 seconds' where id = $1`, [live]);
+const crashedView = await rpc(odds, 'aviator_state');
+assert.equal(crashedView.round.phase, 'crashed');
+assert.ok(simOf(crashedView).every((b) => (b.status === 'cashed' && Number(b.cashout_multiplier) < 20) || (b.status === 'lost' && b.cashout_multiplier === null)));
+ok(`Aviator: players see ${seenA.bets_total} bets (${simOf(seenA).length} listed), the same for everyone; admins only real ones`);
+
+await rpc(admin, 'admin_update_setting', { p_key: 'simulated_players', p_value: '{"enabled": false, "min": 120, "max": 850}' });
+crowd = await rpc(odds, 'players_now', { p_game: 'aviator' });
+assert.deepEqual([crowd.total, crowd.games], [2, { aviator: 1, 'red-or-black': 1 }]);
+assert.equal(simOf(await rpc(odds, 'aviator_state')).length, 0);
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'simulated_players', p_value: '{"enabled": true, "min": 500, "max": 100}' }), 'invalid_setting_value');
+await rpc(admin, 'admin_update_setting', { p_key: 'simulated_players', p_value: '{"enabled": true, "min": 120, "max": 850}' });
+assert.equal((await rpc(ANON, 'get_public_settings')).simulated_players, undefined);
+ok('with the simulation off players see the real numbers; its range is checked and never sent to the app');
+
+// ---------------------------------------------------------------------------
+console.log('\nInvestment plans');
+const planArgs = (o) => ({
+  p_id: null, p_name: 'Gold Plan', p_tier: 'intermediate', p_icon: 'diamond', p_price: 500, p_daily_income: 25,
+  p_days: 30, p_badge: 'Popular', p_max_per_user: 2, p_status: 'open', p_sort: 1, ...o,
+});
+await expectError(rpc(odds, 'admin_save_plan', planArgs({})), 'forbidden');
+const gold = await rpc(admin, 'admin_save_plan', planArgs({}));
+const vip = await rpc(admin, 'admin_save_plan', planArgs({ p_name: 'VIP Plan', p_tier: 'advanced', p_price: 5000, p_daily_income: 300, p_max_per_user: null, p_status: 'soon', p_sort: 2 }));
+const draft = await rpc(admin, 'admin_save_plan', planArgs({ p_name: 'Draft', p_tier: 'primary', p_price: 50, p_daily_income: 3, p_status: 'hidden' }));
+await expectError(rpc(admin, 'admin_save_plan', planArgs({ p_price: 0 })), 'amount_out_of_range');
+await expectError(rpc(admin, 'admin_save_plan', planArgs({ p_name: 'X' })), 'invalid_plan_name');
+await expectError(rpc(admin, 'admin_save_plan', planArgs({ p_tier: 'vip' })), 'invalid_setting_value');
+await expectError(rpc(admin, 'admin_save_plan', planArgs({ p_status: 'live' })), 'invalid_status');
+let plans = await rpc(odds, 'plans_state');
+assert.deepEqual(plans.plans.map((p) => [p.name, p.status]), [['Gold Plan', 'open'], ['VIP Plan', 'soon']]);
+assert.equal(Number(plans.plans[0].total_return), 750);
+ok('admins create plans (total return = daily income x days); hidden plans are not shown');
+
+await expectError(rpc(odds, 'plan_buy', { p_plan: vip.id }), 'plan_closed');
+await expectError(rpc(odds, 'plan_buy', { p_plan: draft.id }), 'plan_not_found');
+const broke = await signup({ name: 'Broke Tester', phone: '+233245570002', ip: '41.75.0.2' });
+await expectError(rpc(broke, 'plan_buy', { p_plan: gold.id }), 'insufficient_funds');
+await expectError(rpc({ ...odds, session: uuid() }, 'plan_buy', { p_plan: gold.id }), 'device_not_verified');
+before = Number((await rpc(odds, 'me')).balance);
+const order = await rpc(odds, 'plan_buy', { p_plan: gold.id });
+assert.equal(Number(order.balance), cents(before - 500));
+await rpc(odds, 'plan_buy', { p_plan: gold.id });
+await expectError(rpc(odds, 'plan_buy', { p_plan: gold.id }), 'plan_limit_reached');
+plans = await rpc(odds, 'plans_state');
+assert.equal(plans.active.length, 2);
+assert.equal(plans.plans[0].owned, 2);
+assert.deepEqual([plans.totals.invested, plans.totals.daily_income, plans.totals.to_come].map(Number), [1000, 50, 1500]);
+assert.ok(plans.totals.next_income_at - plans.server_time > 86_000_000);
+ok('buying takes the price from the wallet; closed, hidden and sold-out plans, an empty wallet and an unchecked device are refused');
+
+// A day later: the first daily income.
+await db.query(`update public.plan_orders set started_at = started_at - interval '1 day 1 minute',
+  next_income_at = next_income_at - interval '1 day 1 minute' where id = $1`, [order.order_id]);
+before = Number((await rpc(odds, 'me')).balance);
+plans = await rpc(odds, 'plans_state');
+assert.equal(Number(plans.balance), cents(before + 25));
+const firstDay = plans.active.find((o) => o.id === order.order_id);
+assert.deepEqual([firstDay.days_paid, Number(firstDay.earned)], [1, 25]);
+// Four days nobody opened the app: the scheduled job pays them at once.
+await db.query(`update public.plan_orders set started_at = started_at - interval '4 days',
+  next_income_at = next_income_at - interval '4 days' where id = $1`, [order.order_id]);
+assert.equal(await rpc(SERVICE, 'plan_settle_due'), 1);
+assert.equal(await rpc(SERVICE, 'plan_settle_due'), 0);
+let [row] = await q(`select days_paid, earned::float as earned from public.plan_orders where id = $1`, [order.order_id]);
+assert.deepEqual([row.days_paid, row.earned], [5, 125]);
+// Long after the last day: 30 days paid, 750 GHS in all, and nothing more.
+await db.query(`update public.plan_orders set started_at = now() - interval '45 days', next_income_at = now() - interval '1 minute' where id = $1`, [order.order_id]);
+plans = await rpc(odds, 'plans_state');
+const finished = plans.completed.find((o) => o.id === order.order_id);
+assert.deepEqual([finished.status, finished.days_paid, Number(finished.earned), finished.next_income_at], ['completed', 30, 750, null]);
+assert.equal(await rpc(SERVICE, 'plan_settle_due'), 0);
+const [{ income }] = await q(`select sum(amount)::float as income from public.wallet_transactions
+  where user_id = $1 and kind = 'yield' and reference = $2`, [odds.id, `plan:${order.order_id.slice(0, 8)}`]);
+assert.equal(income, 750);
+ok('income is paid every 24 hours, catching up on missed days; after 30 days the plan has paid 750 GHS and stops');
+
+const goldStats = (await rpc(admin, 'admin_plans')).find((p) => p.id === gold.id);
+assert.deepEqual([goldStats.sold, goldStats.active, goldStats.buyers].map(Number), [2, 1, 1]);
+assert.deepEqual([goldStats.revenue, goldStats.paid_out, goldStats.owed].map(Number), [1000, 750, 750]);
+const ovPlans = await rpc(admin, 'admin_overview');
+assert.deepEqual([ovPlans.plans_sold_today, ovPlans.plans_sold_today_total, ovPlans.plan_income_today, ovPlans.plans_active, ovPlans.plans_owed].map(Number), [1, 500, 750, 1, 750]);
+assert.ok((await rpc(odds, 'activity_feed', { p_limit: 30 })).some((f) => f.kind === 'stake' && f.pool === 'Gold Plan'));
+ok('admins see each plan’s sales, income paid and income still owed');
+
+await rpc(admin, 'admin_save_plan', planArgs({ p_id: gold.id, p_price: 600, p_daily_income: 20, p_days: 40, p_badge: '', p_max_per_user: null }));
+plans = await rpc(odds, 'plans_state');
+assert.equal(Number(plans.active[0].daily_income), 25, 'a plan already bought keeps its terms');
+assert.equal(Number(plans.plans.find((p) => p.id === gold.id).total_return), 800);
+await expectError(rpc(admin, 'admin_delete_plan', { p_id: gold.id }), 'plan_in_use');
+await rpc(admin, 'admin_delete_plan', { p_id: draft.id });
+await expectError(rpc(admin, 'admin_delete_plan', { p_id: draft.id }), 'plan_not_found');
+ok('editing a plan changes it for new buyers only; a plan that was bought can be hidden but not deleted');
+
+await expectError(as(db, odds, `select public.plan_settle_due()`), 'permission denied');
+await expectError(as(db, odds, `select public.players_sim('aviator')`), 'permission denied');
+await expectError(as(db, odds, `select * from public.plan_orders`), 'permission denied');
+await expectError(as(db, odds, `select * from public.online_pings`), 'permission denied');
+await expectError(rpc(odds, 'admin_plans'), 'forbidden');
+await expectError(rpc(odds, 'admin_games'), 'forbidden');
+ok('plan payouts, the crowd simulation and their tables are server-only; the admin screens are for admins');
+
+// ---------------------------------------------------------------------------
+console.log('\nRunning the migrations again');
 // Two accounts made on one phone (two browsers) before device signatures existed.
 const oldA = await signup({ name: 'Old Safari', phone: '+233245559001', ip: '41.70.0.1' });
 const oldB = await signup({ name: 'Old Chrome', phone: '+233245559002', ip: '41.70.0.2' });
@@ -742,12 +943,19 @@ const oldPhone = { screen: [390, 844] };
 await q(`update public.device_events set components = $2, sig = null, hw_sig = null where user_id = $1`, [oldA.id, JSON.stringify(iphone('safari', oldPhone))]);
 await q(`update public.device_events set components = $2, sig = null, hw_sig = null, created_at = now() + interval '1 minute' where user_id = $1`, [oldB.id, JSON.stringify(iphone('chrome', oldPhone))]);
 const { readFileSync } = await import('node:fs');
-await db.exec(readFileSync(new URL('../migrations/20261103180000_payments_admin.sql', import.meta.url), 'utf8'));
+// Pasted again in order, as the SQL editor would run them.
+for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql']) {
+  await db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+}
 assert.equal((await rpc(oldA, 'me')).session_verified, true);
 assert.equal((await rpc(oldB, 'me')).session_verified, false);
 lv2 = await verify(oldB, { did: oldB.did, fp: oldB.fp, hw: oldB.hw, ip: '41.70.0.2', components: iphone('chrome', oldPhone), session: oldB.session });
 assert.equal(lv2.reason, 'device_taken');
-ok('it runs twice safely, and links devices used by two older accounts to the first one');
+ok('the payments migration runs twice safely, and links devices used by two older accounts to the first one');
+assert.deepEqual((await rpc(admin, 'admin_settings')).find((s) => s.key === 'game_limits').value, gameLimits);
+assert.deepEqual([Number((await rpc(odds, 'rb_state')).rate), (await rpc(admin, 'admin_plans')).length], [1.9, 2]);
+assert.equal((await rpc(admin, 'players_now', {})).real, true);
+ok('so do the later ones: game settings, plans and the crowd all survive');
 
 // Ledger still matches every balance
 const [{ bad: bad2 }] = await q(`

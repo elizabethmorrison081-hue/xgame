@@ -24,13 +24,14 @@ type PlayResult = {
   payout: number;
   /** What a right guess pays per unit staked. */
   rate?: number;
+  /** The chance a guess is right. */
+  win_chance?: number;
   balance: number;
   stats: Stats;
 };
 
-/** A right guess pays 2 x (1 - house edge), to the cent, as the server works it out. */
-const rateFor = (edge: number | null) => (edge === null ? 2 : Math.round(200 * (1 - edge)) / 100);
 const showRate = (rate: number) => String(Number(rate.toFixed(2)));
+const showChance = (chance: number) => `${Number((chance * 100).toFixed(1))}%`;
 const DEAL_MS = 350;
 const FLIP_MS = 750;
 
@@ -47,9 +48,11 @@ export function RedOrBlackGame() {
   const [fan, setFan] = useState<Card[]>([]);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [colors, setColors] = useState<Color[]>([]);
-  // The payout the server last reported; until then, worked out from the settings.
+  // The payout and win chance the server last reported; until then, the settings.
   const [serverRate, setServerRate] = useState<number | null>(null);
-  const rate = serverRate ?? rateFor(limits.edge);
+  const [serverChance, setServerChance] = useState<number | null>(null);
+  const rate = serverRate ?? limits.payout;
+  const winChance = serverChance ?? limits.winChance;
   const [stats, setStats] = useState<Stats>({ played: 0, won: 0, streak: 0 });
   const [error, setError] = useState('');
   const [round, setRound] = useState(0);
@@ -73,10 +76,11 @@ export function RedOrBlackGame() {
   useEffect(() => {
     if (!profile) return;
     let alive = true;
-    rpc<{ rate?: number; recent: string[]; stats: Stats }>('rb_state').then(
+    rpc<{ rate?: number; win_chance?: number; recent: string[]; stats: Stats }>('rb_state').then(
       (state) => {
         if (!alive) return;
-        if (typeof state.rate === 'number') setServerRate(state.rate);
+        if (state.rate !== undefined) setServerRate(num(state.rate));
+        if (state.win_chance !== undefined) setServerChance(num(state.win_chance));
         setStats(state.stats);
         setColors(
           state.recent
@@ -143,7 +147,8 @@ export function RedOrBlackGame() {
       setOutcome({ won, amount: won ? num(result.payout) - num(result.stake) : num(result.stake), pick });
       setColors((c) => [colorOf(card), ...c].slice(0, 16));
       setStats(result.stats);
-      if (typeof result.rate === 'number') setServerRate(result.rate);
+      if (result.rate !== undefined) setServerRate(num(result.rate));
+      if (result.win_chance !== undefined) setServerChance(num(result.win_chance));
       setPhase('result');
     });
   }
@@ -188,8 +193,8 @@ export function RedOrBlackGame() {
               <CardBack className="absolute inset-0 w-full h-full" />
             </div>
             <div className="flex flex-col">
-              <span className="font-label-sm text-label-sm text-white/50 uppercase tracking-wider">Deck</span>
-              <span className="font-label-md text-label-md text-white font-bold">Shuffled every card</span>
+              <span className="font-label-sm text-label-sm text-white/50 uppercase tracking-wider">Win chance</span>
+              <span className="font-label-md text-label-md text-white font-bold">{showChance(winChance)} a round</span>
             </div>
           </div>
           <div className="flex flex-wrap justify-end gap-1 max-w-[50%]" aria-label="Last colours drawn">
@@ -315,8 +320,7 @@ export function RedOrBlackGame() {
           <li>The card is turned over. Guess right and you&apos;re paid {showRate(rate)}x your stake; guess wrong and you lose it.</li>
         </ol>
         <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
-          Every card is drawn on our server from a freshly shuffled 52-card deck, so red and black are always an even
-          chance.
+          Every round is drawn on our server. Your guess is right {showChance(winChance)} of the time, whichever colour you pick.
         </p>
       </section>
     </div>

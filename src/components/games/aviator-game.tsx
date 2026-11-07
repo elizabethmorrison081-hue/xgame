@@ -80,7 +80,14 @@ type AviatorState = {
   server_time: number;
   round: ServerRound;
   history: number[];
+  /** The biggest bets of the round (the player's own first). */
   bets: PublicBet[];
+  /** All bets in the round, how many have cashed out and what they won (more than `bets` lists). */
+  bets_total?: number;
+  bets_cashed?: number;
+  bets_win?: number;
+  /** The chance a round flies past 2x. */
+  win_chance?: number;
   previous: { id: number; crash_point: number; bets: PublicBet[] } | null;
   mine: MyBet[];
   balance: number;
@@ -338,8 +345,11 @@ export function AviatorGame() {
   const history = (state?.history ?? []).map((m) => num(m));
   const bets = state?.bets ?? [];
   const cashedBets = bets.filter((b) => b.status === 'cashed');
-  const totalWin = cashedBets.reduce((sum, b) => sum + num(b.payout), 0);
+  const betCount = Math.max(bets.length, num(state?.bets_total, bets.length));
+  const cashedCount = Math.max(cashedBets.length, num(state?.bets_cashed, cashedBets.length));
+  const totalWin = state?.bets_win === undefined ? cashedBets.reduce((sum, b) => sum + num(b.payout), 0) : num(state.bets_win);
   const playersOnline = online.games.aviator ?? 0;
+  const winChance = num(state?.win_chance, limits.winChance);
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col pb-8">
@@ -541,11 +551,11 @@ export function AviatorGame() {
                     <Avatar key={seed} seed={seed} className="w-6 h-6 border border-surface-container" />
                   ))}
                 </div>
-                <span className="font-label-md text-label-md text-white/60">
-                  {cashedBets.length}/{bets.length} Bets
+                <span className="font-label-md text-label-md text-white/60 tabular-nums">
+                  {cashedCount.toLocaleString('en-US')}/{betCount.toLocaleString('en-US')} Bets
                 </span>
                 <div className="w-28 h-1 rounded-full bg-white/10 overflow-hidden">
-                  <div className="h-full bg-primary" style={{ width: `${bets.length ? (cashedBets.length / bets.length) * 100 : 0}%` }} />
+                  <div className="h-full bg-primary" style={{ width: `${betCount ? (cashedCount / betCount) * 100 : 0}%` }} />
                 </div>
               </div>
               <div className="flex flex-col items-end">
@@ -614,6 +624,7 @@ export function AviatorGame() {
 
       <p className="mx-4 mt-3 font-body-sm text-body-sm text-white/40 text-center">
         Every player sees the same rounds. Crash points are drawn on the server and revealed when the plane flies away.
+        About {Math.round(winChance * 100)} in 100 rounds fly past 2x.
       </p>
 
       {/* My bet history sheet (opened from the menu) */}

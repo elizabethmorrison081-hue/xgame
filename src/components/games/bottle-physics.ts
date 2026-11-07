@@ -58,6 +58,23 @@ export function baseCenter(b: Body) {
 const lowest = (b: Body) => corners(b).reduce((low, p) => (p.y > low.y ? p : low));
 export const overTable = (x: number) => x >= WORLD.tableLeft && x <= WORLD.tableRight;
 
+/**
+ * How clean a landing must be to stand (set by the admin as the game's difficulty): the most the
+ * bottle may lean (degrees), how fast it may still be spinning (degrees per ms), and how far its
+ * base must stay from either end of the table.
+ */
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert';
+export type Tolerance = { lean: number; spin: number; margin: number };
+
+export const DIFFICULTY: Record<Difficulty, Tolerance & { label: string }> = {
+  easy: { label: 'Easy', lean: 42, spin: 1.4, margin: 2 },
+  normal: { label: 'Normal', lean: 30, spin: 1, margin: 6 },
+  hard: { label: 'Hard', lean: 20, spin: 0.8, margin: 16 },
+  expert: { label: 'Expert', lean: 12, spin: 0.6, margin: 30 },
+};
+
+export const isDifficulty = (value: unknown): value is Difficulty => typeof value === 'string' && value in DIFFICULTY;
+
 /** Turns a swipe (scene units per ms, up is positive) into the launch velocities. */
 export function launch(from: { x: number; y: number }, swipe: { vx: number; vy: number }): Body {
   const vy = -Math.min(1.25, Math.max(0.45, swipe.vy * 0.55));
@@ -71,7 +88,7 @@ export function launch(from: { x: number; y: number }, swipe: { vx: number; vy: 
  * Advances a bottle in flight by dt. Returns a landing once it touches the table or the floor.
  * On the way down the water sloshes to the base, which slows the spin and helps it land flat.
  */
-export function stepFlight(b: Body, dt: number): { body: Body; landing?: Landing } {
+export function stepFlight(b: Body, dt: number, tolerance: Tolerance = DIFFICULTY.normal): { body: Body; landing?: Landing } {
   const vy = b.vy + WORLD.gravity * dt;
   const va = vy > 0 ? b.va * Math.exp(-dt / 480) : b.va;
   const body = { x: b.x + b.vx * dt, y: b.y + vy * dt, angle: b.angle + va * dt, vx: b.vx, vy, va };
@@ -81,7 +98,8 @@ export function stepFlight(b: Body, dt: number): { body: Body; landing?: Landing
     const settled = { ...body, y: body.y - (low.y - WORLD.surfaceY) };
     const a = normalize(body.angle);
     const base = baseCenter(settled);
-    if (Math.abs(a) <= 30 && Math.abs(va) < 1 && overTable(base.x) && base.x > WORLD.tableLeft + 6 && base.x < WORLD.tableRight - 6) {
+    const { lean, spin, margin } = tolerance;
+    if (Math.abs(a) <= lean && Math.abs(va) < spin && base.x > WORLD.tableLeft + margin && base.x < WORLD.tableRight - margin) {
       return { body: settled, landing: { kind: 'upright', wobble: a } };
     }
     return { body: settled, landing: { kind: 'topple', side: a >= 0 ? 1 : -1 } };
@@ -118,10 +136,10 @@ export function launchBody(input: Launch): Body | null {
 }
 
 /** Flies a launched bottle step by step until it first touches the table or the floor. */
-export function simulateFlight(start: Body): { landing: Landing; body: Body; steps: number } {
+export function simulateFlight(start: Body, tolerance: Tolerance = DIFFICULTY.normal): { landing: Landing; body: Body; steps: number } {
   let body = start;
   for (let steps = 1; steps <= MAX_FLIGHT_STEPS; steps++) {
-    const step = stepFlight(body, STEP_MS);
+    const step = stepFlight(body, STEP_MS, tolerance);
     body = step.body;
     if (step.landing) return { landing: step.landing, body, steps };
   }

@@ -228,6 +228,11 @@ export function GamesView() {
           <span>{online.total.toLocaleString('en-US')} Online</span>
         </div>
       </div>
+      {online.real && online.shown && (
+        <p className="px-margin mt-1 text-right font-body-sm text-[11px] text-on-surface-variant">
+          Admin view: real players. Players see {online.shown.total.toLocaleString('en-US')} online.
+        </p>
+      )}
 
       {/* Game grid */}
       <div className="px-margin mt-space-sm grid grid-cols-2 gap-space-sm">

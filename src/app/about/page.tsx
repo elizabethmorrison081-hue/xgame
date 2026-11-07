@@ -25,7 +25,7 @@ const FEATURES: { title: string; body: string; icon: IconName; tone: string; hre
   },
   {
     title: 'Invest',
-    body: 'Stake in yield pools with a fixed term and harvest your daily returns any time.',
+    body: 'Buy an investment plan and get its daily income in your wallet every 24 hours for the whole cycle.',
     icon: 'trending_up',
     tone: 'text-secondary',
     href: '/invest',

@@ -56,7 +56,7 @@ export const metadata: Metadata = {
     default: 'XGAME',
     template: '%s · XGAME',
   },
-  description: 'Play quick games, stake in yield pools and earn referral rewards on XGAME.',
+  description: 'Play quick games, buy daily-income plans and earn referral rewards on XGAME.',
   applicationName: 'XGAME',
 };
 

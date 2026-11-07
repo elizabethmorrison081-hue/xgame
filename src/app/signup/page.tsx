@@ -13,7 +13,7 @@ export default function SignupPage() {
   return (
     <AuthShell
       title="Create your account"
-      subtitle="Play quick games, stake in pools and earn daily rewards."
+      subtitle="Play quick games, buy investment plans and earn daily rewards."
       footer={
         <p className="font-body-md text-body-md text-on-surface-variant">
           Already have an account?{' '}

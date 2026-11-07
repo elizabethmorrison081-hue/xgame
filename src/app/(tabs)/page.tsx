@@ -15,7 +15,7 @@ const CATEGORIES: { label: string; href: string; icon: IconName; iconClassName?:
   { label: 'All', href: '/games', icon: 'apps' },
   { label: 'Casino', href: '/games?category=cards', icon: 'casino' },
   { label: 'Quick Games', href: '/games?category=crash', icon: 'rocket_launch' },
-  { label: 'Invest Pools', href: '/invest', icon: 'monetization_on' },
+  { label: 'Invest Plans', href: '/invest', icon: 'monetization_on' },
   { label: 'Live Bets', href: '/games/aviator', icon: 'sensors', iconClassName: 'text-primary' },
 ];
 
@@ -124,7 +124,7 @@ export default function HomePage() {
         <QuickGames />
       </section>
 
-      {/* Staking pools preview: intentionally empty in the design, but it keeps the section spacing. */}
+      {/* Plans preview: intentionally empty in the design, but it keeps the section spacing. */}
       <section className="w-full px-space-md" />
 
       {/* Shortcuts */}
