@@ -22,6 +22,7 @@ export const METHOD_NAMES: Record<string, string> = {
   at: 'AT Money',
   crypto: 'Crypto',
   usdt_trc20: 'USDT TRC-20',
+  usdt_bep20: 'USDT BEP-20',
 };
 
 export const ghs = (value: unknown) => `${formatMoney(num(value))} GHS`;
@@ -114,7 +115,7 @@ export function usePoll(reload: () => void, ms = 15_000) {
 
 /** The network's logo for mobile money, a coin for crypto. */
 export function MethodBadge({ method, size = 'w-9 h-9' }: { method: string; size?: string }) {
-  if (method === 'crypto' || method === 'usdt_trc20') {
+  if (method === 'crypto' || method === 'usdt_trc20' || method === 'usdt_bep20') {
     return (
       <span className={`${size} shrink-0 rounded-full bg-surface-container-highest text-tertiary flex items-center justify-center`}>
         <Icon name="currency_bitcoin" className="text-[20px]" />
@@ -162,6 +163,18 @@ export function Loading({ rows = 2 }: { rows?: number }) {
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="h-32 rounded-lg bg-surface-container animate-pulse" />
       ))}
+    </div>
+  );
+}
+
+/** A small figure: a label, the value and an optional line under it. */
+export function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'warn' | 'bad' }) {
+  const ring = tone === 'bad' ? ' ring-1 ring-error/60' : tone === 'warn' ? ' ring-1 ring-tertiary/60' : '';
+  return (
+    <div className={`rounded-lg bg-surface-container-high px-space-sm py-2 flex flex-col min-w-0${ring}`}>
+      <span className="font-label-sm text-[11px] text-on-surface-variant uppercase tracking-wider truncate">{label}</span>
+      <span className="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums truncate">{value}</span>
+      {sub && <span className="font-body-sm text-[11px] text-on-surface-variant truncate">{sub}</span>}
     </div>
   );
 }

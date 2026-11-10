@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isDifficulty, type Difficulty } from '@/components/games/bottle-physics';
 import { rpc, setSessionLostHandler } from '@/lib/api';
+import { currencyOf, freshRates, makeMoney, savedRates, type Money, type Rates } from '@/lib/currency';
 import { verifyDeviceOnce } from '@/lib/device/verify';
 import { num } from '@/lib/money';
 import { createClient } from '@/utils/supabase/client';
@@ -32,6 +33,11 @@ export type Settings = {
   cryptoDepositMinUsd: number;
   momoAccounts: Record<'mtn' | 'telecel' | 'at', { number: string; name: string; enabled: boolean }>;
   cryptoAddresses: Record<'TRC20' | 'BEP20' | 'ERC20' | 'BTC', string>;
+  /**
+   * Automatic USDT: networks where each player gets their own deposit address and withdrawals are
+   * paid by the server every day at payoutHour (platform time), less networkFee USDT.
+   */
+  cryptoAuto: { networks: { TRC20: boolean; BEP20: boolean }; payoutHour: number; networkFee: { TRC20: number; BEP20: number } };
   depositMethods: { momo: boolean; crypto: boolean };
   withdrawLimits: { min: number; max: number; feeRate: number };
   withdrawRequiresDeposit: boolean;
@@ -63,6 +69,7 @@ const DEFAULT_SETTINGS: Settings = {
     at: { number: '', name: '', enabled: true },
   },
   cryptoAddresses: { TRC20: '', BEP20: '', ERC20: '', BTC: '' },
+  cryptoAuto: { networks: { TRC20: false, BEP20: false }, payoutHour: 16, networkFee: { TRC20: 2, BEP20: 0.1 } },
   depositMethods: { momo: true, crypto: true },
   withdrawLimits: { min: 20, max: 20000, feeRate: 0.01 },
   withdrawRequiresDeposit: true,
@@ -103,6 +110,9 @@ function parseSettings(raw: Raw): Settings {
     enabled: obj(momo[key]).enabled !== false,
   });
   const crypto = obj(raw.crypto_addresses);
+  const auto = obj(raw.crypto_auto);
+  const autoNetworks = obj(auto.networks);
+  const autoFees = obj(auto.network_fee);
   const games = obj(raw.game_limits);
   const withdraw = obj(raw.withdraw_limits);
   const hours = obj(raw.withdraw_hours);
@@ -121,6 +131,11 @@ function parseSettings(raw: Raw): Settings {
       BEP20: String(crypto.BEP20 ?? ''),
       ERC20: String(crypto.ERC20 ?? ''),
       BTC: String(crypto.BTC ?? ''),
+    },
+    cryptoAuto: {
+      networks: { TRC20: autoNetworks.TRC20 === true, BEP20: autoNetworks.BEP20 === true },
+      payoutHour: num(auto.payout_hour, d.cryptoAuto.payoutHour),
+      networkFee: { TRC20: num(autoFees.TRC20, d.cryptoAuto.networkFee.TRC20), BEP20: num(autoFees.BEP20, d.cryptoAuto.networkFee.BEP20) },
     },
     withdrawLimits: {
       min: num(withdraw.min, d.withdrawLimits.min),
@@ -168,6 +183,8 @@ type AppState = {
   balance: number | null;
   settings: Settings;
   online: Online;
+  /** How amounts are shown: the player's own currency (the ledger stays in GHS). */
+  money: Money;
   /** Updates the balance right away from a function's result (Realtime confirms it). */
   setBalance: (balance: number) => void;
   refresh: () => Promise<void>;
@@ -188,6 +205,7 @@ export function useWallet() {
 }
 
 export const useSettings = () => useApp().settings;
+export const useMoney = () => useApp().money;
 export const useOnline = () => useApp().online;
 
 /** Which game page a path is, for the "playing now" counts. */
@@ -212,6 +230,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [balance, setBalanceState] = useState<number | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [online, setOnline] = useState<Online>({ total: 0, games: {} });
+  // Exchange rates saved on this device (none on the server), refreshed below when needed.
+  const [rates, setRates] = useState<Rates | null>(savedRates);
   const heartbeat = useRef<(() => void) | null>(null);
   const pathRef = useRef(pathname);
   const leaving = useRef(false);
@@ -351,9 +371,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (Number.isFinite(next)) setBalanceState(next);
   }, []);
 
+  // Amounts in the player's own currency; cedis until the profile is loaded.
+  const currency = profile ? currencyOf(profile.country_code) : 'GHS';
+  const needsRates = currency !== 'GHS' && currency !== 'USD';
+  useEffect(() => {
+    if (!needsRates) return;
+    let alive = true;
+    void freshRates().then((next) => {
+      if (alive && next) setRates(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needsRates]);
+  const money = useMemo(() => makeMoney(currency, settings.fxGhsPerUsd, rates), [currency, settings.fxGhsPerUsd, rates]);
+
   const value = useMemo<AppState>(
-    () => ({ profile, balance, settings, online, setBalance, refresh, signOut }),
-    [profile, balance, settings, online, setBalance, refresh, signOut],
+    () => ({ profile, balance, settings, online, money, setBalance, refresh, signOut }),
+    [profile, balance, settings, online, money, setBalance, refresh, signOut],
   );
 
   return <AppContext value={value}>{children}</AppContext>;

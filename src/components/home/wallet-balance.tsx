@@ -1,18 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { useWallet } from '@/components/app/app-provider';
+import { useMoney, useWallet } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
-import { formatMoney } from '@/lib/money';
 
 /** Balance line of the home wallet strip. */
 export function WalletBalance() {
   const { balance, fx } = useWallet();
+  const money = useMoney();
 
   return (
     <div className="flex items-baseline gap-2 mt-0.5">
       <span className="font-headline-md text-headline-md text-on-surface font-extrabold">
-        {balance === null ? '— GHS' : `${formatMoney(balance)} GHS`}
+        {balance === null ? `— ${money.code}` : money.format(balance)}
       </span>
       <span className="font-label-sm text-label-sm text-secondary font-bold">
         ≈ ${balance === null ? '—' : Math.round(balance / fx).toLocaleString('en-US')} USDT

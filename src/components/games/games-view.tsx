@@ -9,7 +9,7 @@ import { ArtImage } from '@/components/art-image';
 import { Icon } from '@/components/icon';
 import type { IconName } from '@/components/icon-names';
 import { GAME_NAMES } from '@/lib/games';
-import { formatMoney, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { createClient } from '@/utils/supabase/client';
 import { GAME_ART } from './game-art';
 import { useGamesCatalog, type CatalogGame, type GameCategory } from './use-games-catalog';
@@ -56,7 +56,7 @@ function speechRecognition(): (new () => SpeechRecognitionLike) | null {
 const noSubscription = () => () => {};
 
 export function GamesView() {
-  const { profile, online, settings } = useApp();
+  const { profile, online, settings, money } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const overview = useGamesOverview();
@@ -199,7 +199,7 @@ export function GamesView() {
                 Bet Now
               </Link>
               <span className="font-label-sm text-label-sm text-on-surface-variant">
-                Min: {formatMoney(settings.gameLimits.aviator.min)} GHS
+                Min: {money.format(settings.gameLimits.aviator.min)}
               </span>
             </div>
           </div>
@@ -277,7 +277,7 @@ export function GamesView() {
               </div>
               <div className="flex items-baseline gap-1">
                 <span className="font-label-lg text-label-lg text-on-surface font-black">
-                  {topWin ? `${formatMoney(num(topWin.amount))} GHS` : 'No wins yet'}
+                  {topWin ? money.format(num(topWin.amount)) : 'No wins yet'}
                 </span>
                 <span className="font-body-sm text-[11px] text-on-surface-variant">
                   {topWin ? `on ${GAME_NAMES[topWin.game] ?? topWin.game}` : 'be the first today'}

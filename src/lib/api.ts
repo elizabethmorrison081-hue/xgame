@@ -43,6 +43,19 @@ export async function rpc<T>(fn: string, args?: Record<string, unknown>, retry =
   throw new ApiError(code);
 }
 
+/** GETs one of our API routes and returns its body, throwing ApiError on failure. */
+export async function getJson<T>(url: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { accept: 'application/json' }, cache: 'no-store' });
+  } catch {
+    throw new ApiError('network_error');
+  }
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string };
+  if (!res.ok || data.ok === false) throw new ApiError(data.reason ?? 'server_error');
+  return data as T;
+}
+
 /** POSTs JSON to one of our API routes and returns its body, throwing ApiError on failure. */
 export async function postJson<T>(url: string, body: unknown): Promise<T> {
   let res: Response;

@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useApp } from '@/components/app/app-provider';
+import { useApp, useMoney } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
-import { formatMoney, formatWhole, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { useRemote } from '@/lib/use-remote';
 import { BuySheet } from './buy-sheet';
 import { EmptyNote, MyPlans, PlanHistory } from './my-plans';
@@ -57,6 +57,7 @@ export function InvestView() {
 }
 
 function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockOffset: number; reload: () => void }) {
+  const money = useMoney();
   const [tab, setTab] = useState<Tab>('plans');
   const [tier, setTier] = useState<PlanTier | null>(null);
   const [buying, setBuying] = useState<{ plan: Plan; key: number } | null>(null);
@@ -111,8 +112,8 @@ function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockO
               <div className="min-w-0">
                 <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Daily income</span>
                 <div className="flex items-baseline gap-1.5">
-                  <span className="font-headline-lg text-headline-lg text-primary font-extrabold tabular-nums">+{formatMoney(totals.daily)}</span>
-                  <span className="font-label-md text-label-md text-on-surface-variant">GHS a day</span>
+                  <span className="font-headline-lg text-headline-lg text-primary font-extrabold tabular-nums">+{money.number(totals.daily)}</span>
+                  <span className="font-label-md text-label-md text-on-surface-variant">{money.code} a day</span>
                 </div>
               </div>
               {nextIncome !== null && (
@@ -125,9 +126,9 @@ function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockO
               )}
             </div>
             <div className="grid grid-cols-3 text-center border-t border-white/5 pt-space-sm">
-              <Figure label="Invested" value={`${formatWhole(totals.invested)} GHS`} />
-              <Figure label="Earned" value={`${formatMoney(totals.earned)} GHS`} tone="text-primary" />
-              <Figure label="Still to come" value={`${formatMoney(totals.toCome)} GHS`} />
+              <Figure label="Invested" value={`${money.whole(totals.invested)} ${money.code}`} />
+              <Figure label="Earned" value={money.format(totals.earned)} tone="text-primary" />
+              <Figure label="Still to come" value={money.format(totals.toCome)} />
             </div>
           </>
         ) : (
@@ -139,7 +140,7 @@ function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockO
               <div>
                 <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Earn every day</h2>
                 <p className="font-body-sm text-body-sm text-on-surface-variant">
-                  {totals.earned > 0 ? `You have earned ${formatMoney(totals.earned)} GHS from plans so far.` : 'Buy a plan once, get paid daily.'}
+                  {totals.earned > 0 ? `You have earned ${money.format(totals.earned)} from plans so far.` : 'Buy a plan once, get paid daily.'}
                 </p>
               </div>
             </div>

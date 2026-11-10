@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useWallet } from '@/components/app/app-provider';
-import { formatMoney, formatWhole } from '@/lib/money';
+import { useMoney, useWallet } from '@/components/app/app-provider';
+import { formatMoney } from '@/lib/money';
 import { BrandMark, Wordmark } from './brand-logo';
 import { Icon } from './icon';
 
@@ -19,6 +19,7 @@ export function TabHeader() {
   const pathname = usePathname();
   const section = SECTION_LABELS[pathname] ?? 'Home';
   const { balance, fx } = useWallet();
+  const money = useMoney();
 
   return (
     <header className="fixed top-0 inset-x-0 z-50 bg-surface-container-lowest/90 backdrop-blur-xl pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.5)]">
@@ -41,7 +42,7 @@ export function TabHeader() {
               </span>
             </div>
             <span className="font-label-sm text-label-sm text-on-surface-variant font-medium whitespace-nowrap">
-              {balance === null ? '— GHS' : `${formatWhole(balance)} GHS`}
+              {balance === null ? `— ${money.code}` : `${money.whole(balance)} ${money.code}`}
             </span>
           </div>
           <Link

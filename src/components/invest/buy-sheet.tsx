@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { useWallet } from '@/components/app/app-provider';
+import { useMoney, useWallet } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
-import { formatMoney, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { multiple, planIcon, TIER_TONE, type Plan } from './types';
 
 type BuySheetProps = {
@@ -18,6 +18,7 @@ type BuySheetProps = {
 /** "Confirm your investment": the plan's terms against the wallet balance, then pay. */
 export function BuySheet({ plan, onClose, onBought }: BuySheetProps) {
   const { balance, setBalance } = useWallet();
+  const money = useMoney();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const short = balance !== null && balance < plan.price;
@@ -71,14 +72,14 @@ export function BuySheet({ plan, onClose, onBought }: BuySheetProps) {
         </div>
 
         <dl className="rounded-lg bg-surface-container-lowest p-space-md flex flex-col gap-space-xs font-body-md text-body-md">
-          <Row label="Price" value={`${formatMoney(plan.price)} GHS`} strong />
-          <Row label="Daily income" value={`+${formatMoney(plan.daily_income)} GHS`} tone="text-primary" />
+          <Row label="Price" value={money.format(plan.price)} strong />
+          <Row label="Daily income" value={`+${money.format(plan.daily_income)}`} tone="text-primary" />
           <Row label="Cycle" value={`${plan.days} ${plan.days === 1 ? 'day' : 'days'}`} />
-          <Row label="Total return" value={`${formatMoney(plan.total_return)} GHS (${multiple(plan.price, plan.total_return)})`} />
+          <Row label="Total return" value={`${money.format(plan.total_return)} (${multiple(plan.price, plan.total_return)})`} />
           <div className="border-t border-white/10 pt-space-xs mt-0.5">
             <Row
               label="Your balance"
-              value={balance === null ? '—' : `${formatMoney(balance)} GHS`}
+              value={balance === null ? '—' : money.format(balance)}
               tone={short ? 'text-error' : 'text-on-surface'}
               strong
             />
@@ -86,8 +87,8 @@ export function BuySheet({ plan, onClose, onBought }: BuySheetProps) {
         </dl>
 
         <p className="-mt-space-xs font-body-sm text-body-sm text-on-surface-variant">
-          The price is paid from your balance now. You get {formatMoney(plan.daily_income)} GHS every 24 hours for {plan.days}{' '}
-          {plan.days === 1 ? 'day' : 'days'}, {formatMoney(plan.total_return)} GHS in all, straight into your wallet.
+          The price is paid from your balance now. You get {money.format(plan.daily_income)} every 24 hours for {plan.days}{' '}
+          {plan.days === 1 ? 'day' : 'days'}, {money.format(plan.total_return)} in all, straight into your wallet.
         </p>
 
         {error && (
@@ -127,7 +128,7 @@ export function BuySheet({ plan, onClose, onBought }: BuySheetProps) {
         </div>
         {short && (
           <p className="-mt-space-xs font-body-sm text-body-sm text-error text-center">
-            You need {formatMoney(plan.price - (balance ?? 0))} GHS more for this plan.
+            You need {money.format(plan.price - (balance ?? 0))} more for this plan.
           </p>
         )}
       </div>

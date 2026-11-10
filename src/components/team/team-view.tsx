@@ -5,7 +5,7 @@ import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
-import { formatMoney, num, parseTime, timeAgo } from '@/lib/money';
+import { num, parseTime, timeAgo } from '@/lib/money';
 import { countryName } from '@/lib/phone';
 import { useRemote } from '@/lib/use-remote';
 import { ReferralHub } from './referral-hub';
@@ -50,7 +50,7 @@ const fetchTeam = () => rpc<TeamState>('team_state');
 
 /** My Team: progress to the next referral bonus, the invite code to share, and who has joined. */
 export function TeamView() {
-  const { profile, setBalance } = useApp();
+  const { profile, setBalance, money } = useApp();
   const { data: team, error: loadError, reload: load } = useRemote(fetchTeam, Boolean(profile));
   const [claiming, setClaiming] = useState(false);
   const [notice, setNotice] = useState('');
@@ -61,7 +61,7 @@ export function TeamView() {
     try {
       const result = await rpc<{ amount: number; balance: number }>('claim_referral_bonus');
       setBalance(num(result.balance));
-      setNotice(`Bonus claimed: +${formatMoney(num(result.amount))} GHS`);
+      setNotice(`Bonus claimed: +${money.format(num(result.amount))}`);
       load();
     } catch (error) {
       setNotice(friendlyMessage(error));
@@ -101,7 +101,7 @@ export function TeamView() {
             Refer &amp; Earn{team.claimed > 0 ? ` · bonus ${team.claimed + 1}` : ''}
           </span>
           <h1 className="font-headline-md text-headline-md text-on-surface">
-            Invite {target} friends, get <span className="text-tertiary">{formatMoney(bonus)} GHS</span>
+            Invite {target} friends, get <span className="text-tertiary">{money.format(bonus)}</span>
           </h1>
         </div>
         <div className="flex flex-col gap-1">
@@ -123,7 +123,7 @@ export function TeamView() {
             className="w-full h-12 rounded-full bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-70"
           >
             {claiming && <Icon name="progress_activity" className="text-[20px] animate-spin" />}
-            Claim {formatMoney(bonus)} GHS
+            Claim {money.format(bonus)}
           </button>
         )}
         {notice && <p className="font-body-sm text-body-sm text-center text-on-surface-variant">{notice}</p>}
@@ -138,7 +138,7 @@ export function TeamView() {
           <div className="grid grid-cols-3 text-center">
             <Figure label="Invited" value={String(team.invited)} />
             <Figure label="Active today" value={String(team.active_today)} />
-            <Figure label="Earned" value={`${formatMoney(num(team.earned))} GHS`} tone="text-primary" />
+            <Figure label="Earned" value={money.format(num(team.earned))} tone="text-primary" />
           </div>
         </div>
         {team.members.length === 0 ? (

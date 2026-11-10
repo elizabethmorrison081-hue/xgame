@@ -6,7 +6,7 @@ import { useApp } from '@/components/app/app-provider';
 import { ArtImage } from '@/components/art-image';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
-import { formatWhole, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { useRemote } from '@/lib/use-remote';
 
 type CheckIn = { check_in: { streak: number; claimed_today: boolean } };
@@ -15,7 +15,7 @@ const fetchCheckIn = () => rpc<CheckIn>('rewards_state');
 
 /** Lobby banner for the daily check-in bonus, with the amounts set in app_settings. */
 export function HomePromo() {
-  const { profile, settings } = useApp();
+  const { profile, settings, money } = useApp();
   const { data } = useRemote(fetchCheckIn, Boolean(profile));
   const rewards = settings.checkInRewards.map((r) => num(r));
   const days = Math.max(1, rewards.length);
@@ -37,10 +37,10 @@ export function HomePromo() {
             <span className="font-label-sm text-label-sm uppercase tracking-wide">Daily Rewards</span>
           </div>
           <h2 className="font-headline-md text-headline-md text-on-surface leading-tight tracking-tight">
-            Check-in Bonus <span className="text-primary font-headline-xl text-headline-lg">+{formatWhole(total)} GHS</span>
+            Check-in Bonus <span className="text-primary font-headline-xl text-headline-lg">+{money.whole(total)} {money.code}</span>
           </h2>
           <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-            Check in {days} days in a row: {rewards.join(' + ')} GHS. Plus daily tasks and promo codes.
+            Check in {days} days in a row: {rewards.map((r) => money.whole(r)).join(' + ')} {money.code}. Plus daily tasks and promo codes.
           </p>
         </div>
         <div className="relative w-24 h-24 shrink-0 rounded-2xl overflow-hidden shadow-md ring-1 ring-primary/20">

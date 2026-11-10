@@ -299,7 +299,7 @@ assert.equal(Number(wd.balance), cents(before - 100));
 await expectError(rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0551234567', p_name: 'Ama Owusu' }), 'withdrawal_pending');
 wd = await rpc(ama, 'cancel_withdrawal', { p_withdrawal: wd.id });
 assert.equal(Number(wd.balance), before);
-await rpc(ama, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: 'TYD3v7Nk9vLQ9R4qWp7sVfXp6jFwR2tM1a', p_name: 'Ama Owusu' });
+await rpc(ama, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: 'TQwcH969ZGzrDcZCPrFsGqLrwqoQM8caKY', p_name: 'Ama Owusu' });
 const wd2 = await rpc(ama, 'request_withdrawal', { p_amount: 50 });
 assert.equal(wd2.method, 'usdt_trc20');
 await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: wd2.id, p_paid: false, p_note: 'Wrong address' });
@@ -935,6 +935,283 @@ await expectError(rpc(odds, 'admin_games'), 'forbidden');
 ok('plan payouts, the crowd simulation and their tables are server-only; the admin screens are for admins');
 
 // ---------------------------------------------------------------------------
+console.log('\nAutomatic USDT');
+assert.deepEqual((await q(`select value -> 'networks' as n from public.app_settings where key = 'crypto_auto'`))[0].n, { TRC20: false, BEP20: false }, 'off until the admin turns it on');
+await db.query(`update public.app_settings set value = jsonb_set(value, '{networks}', '{"TRC20": true, "BEP20": true}') where key = 'crypto_auto'`);
+const { TronWeb } = await import('tronweb');
+const { Wallet } = await import('ethers');
+const randomTron = () => TronWeb.address.fromHex(`41${Wallet.createRandom().address.slice(2)}`);
+const randomBsc = () => Wallet.createRandom().address;
+const tronOk = async (a) => (await q(`select public.tron_address_ok($1) as ok`, [a]))[0].ok;
+const valid = Array.from({ length: 12 }, randomTron);
+assert.equal(await tronOk('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'), true);
+for (const a of valid) assert.equal(await tronOk(a), true, a);
+for (const a of valid.slice(0, 6)) {
+  // One character changed: the checksum no longer matches.
+  const i = 5 + (a.charCodeAt(9) % 25);
+  const swapped = a.slice(0, i) + (a[i] === 'a' ? 'b' : 'a') + a.slice(i + 1);
+  assert.equal(await tronOk(swapped), false, swapped);
+}
+assert.equal(await tronOk('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u'), false);
+assert.equal(await tronOk('AR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'), false);
+ok('TRON addresses are checked down to their checksum, so a mistyped one is refused');
+
+const usdtPlayer = await signup({ name: 'Crypto Payee', phone: '+233245580001', ip: '41.76.0.1' });
+const payee = randomBsc();
+await expectError(rpc(usdtPlayer, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: `${valid[0].slice(0, 30)}aaaa`, p_name: 'Crypto Payee' }), 'invalid_destination');
+await expectError(rpc(usdtPlayer, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', p_name: 'Crypto Payee' }), 'invalid_destination');
+await expectError(rpc(usdtPlayer, 'set_payout_account', { p_method: 'usdt_bep20', p_destination: '0x55d398326f99059fF775485246999027B3197955', p_name: 'Crypto Payee' }), 'invalid_destination');
+await expectError(rpc(usdtPlayer, 'set_payout_account', { p_method: 'usdt_bep20', p_destination: '0x123', p_name: 'Crypto Payee' }), 'invalid_destination');
+const wstate = await rpc(usdtPlayer, 'set_payout_account', { p_method: 'usdt_bep20', p_destination: payee, p_name: 'Crypto Payee' });
+assert.equal(wstate.account.method, 'usdt_bep20');
+assert.deepEqual([wstate.crypto.payout_hour, wstate.crypto.network_fee.BEP20, wstate.crypto.networks.TRC20], [16, 0.1, true]);
+ok('players can save a USDT BEP-20 payout address; the USDT contracts and bad addresses are refused');
+
+// Deposit addresses: one number per player in the deposit seed, two addresses each.
+await expectError(rpc(usdtPlayer, 'crypto_hd_index', { p_user: usdtPlayer.id }), 'permission denied');
+const idxA = await rpc(SERVICE, 'crypto_hd_index', { p_user: usdtPlayer.id });
+assert.equal(await rpc(SERVICE, 'crypto_hd_index', { p_user: usdtPlayer.id }), idxA);
+const depositor = await signup({ name: 'Crypto Depositor', phone: '+233245580002', ip: '41.76.0.2' });
+const idxB = await rpc(SERVICE, 'crypto_hd_index', { p_user: depositor.id });
+assert.equal(idxB, idxA + 1);
+const depTron = randomTron();
+const depBsc = randomBsc();
+await rpc(SERVICE, 'crypto_register_addresses', { p_user: depositor.id, p_index: idxB, p_tron: depTron, p_bsc: depBsc, p_bsc_block: 1000 });
+await rpc(SERVICE, 'crypto_register_addresses', { p_user: depositor.id, p_index: idxB, p_tron: depTron, p_bsc: depBsc, p_bsc_block: 5000 });
+await expectError(rpc(SERVICE, 'crypto_register_addresses', { p_user: depositor.id, p_index: idxB, p_tron: randomTron(), p_bsc: depBsc }), 'address_mismatch');
+await expectError(rpc(SERVICE, 'crypto_register_addresses', { p_user: depositor.id, p_index: idxB + 5, p_tron: depTron, p_bsc: depBsc }), 'address_mismatch');
+const [bscRow] = await q(`select scan_cursor::int as cursor from public.deposit_addresses where address = $1`, [depBsc]);
+assert.equal(bscRow.cursor, 800, 'BNB Smart Chain reading starts 200 blocks before the address was first shown');
+await expectError(rpc(depositor, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: depTron, p_name: 'Crypto Depositor' }), 'invalid_destination');
+const targets = await rpc(SERVICE, 'crypto_scan_targets', { p_network: 'TRC20', p_limit: 50 });
+assert.ok(targets.some((t) => t.address === depTron));
+assert.equal((await rpc(SERVICE, 'crypto_scan_targets', { p_network: 'TRC20', p_limit: 50 })).some((t) => t.address === depTron), false, 'claimed targets wait their turn');
+ok('each player gets one number in the deposit seed and keeps their addresses; a different address (a changed seed) is refused');
+
+// Transfers: credited once they reach the minimum and the address holds them.
+const tx = (n) => n.toString(16).padStart(64, '0');
+const record = (txid, amount, idx = 0) => rpc(SERVICE, 'crypto_record_transfer', { p_network: 'TRC20', p_txid: txid, p_idx: idx, p_address: depTron, p_from: randomTron(), p_amount: amount });
+const settle = (balance) => rpc(SERVICE, 'crypto_settle_address', { p_network: 'TRC20', p_address: depTron, p_balance: balance });
+assert.equal(await record(tx(1), 5), true);
+assert.equal(await record(tx(1), 5), false, 'the same transfer is stored once');
+assert.equal(await record(tx(2), 0.001), false, 'dust is ignored');
+assert.equal(await rpc(SERVICE, 'crypto_record_transfer', { p_network: 'TRC20', p_txid: tx(3), p_idx: 0, p_address: randomTron(), p_from: null, p_amount: 50 }), false);
+let st = await settle(5);
+assert.deepEqual([Number(st.credited), st.reason], [0, 'below_min']);
+await record(tx(4), 7);
+st = await settle(11);
+assert.deepEqual([Number(st.credited), st.reason], [0, 'balance_check']);
+const beforeDep = Number((await rpc(depositor, 'me')).balance);
+st = await settle(12);
+assert.equal(Number(st.credited), 12);
+assert.equal(Number((await rpc(depositor, 'me')).balance), cents(beforeDep + 12 * 14.6));
+const [dep12] = await q(`select status, confirmed_via, network, usd_amount::float as usd, amount::float as ghs from public.deposits where id = $1`, [st.deposit_id]);
+assert.deepEqual(dep12, { status: 'completed', confirmed_via: 'chain', network: 'TRC20', usd: 12, ghs: 175.2 });
+assert.equal(Number((await settle(12)).credited), 0, 'nothing is credited twice');
+const [addrRow] = await q(`select credited_unswept::float as unswept, received_total::float as received from public.deposit_addresses where address = $1`, [depTron]);
+assert.deepEqual(addrRow, { unswept: 12, received: 12 });
+const mine = await rpc(SERVICE, 'crypto_user_transfers', { p_user: depositor.id });
+assert.deepEqual(mine.map((t) => [t.status, Number(t.amount)]), [['credited', 7], ['credited', 5]]);
+ok('a deposit is credited in GHS once it adds up to the minimum (10 USDT) and the address holds it, once');
+
+// Sweeps.
+let cands = await rpc(SERVICE, 'crypto_sweep_candidates', { p_network: 'TRC20', p_min: 10, p_limit: 5 });
+assert.ok(cands.some((c) => c.address === depTron && Number(c.credited_unswept) === 12));
+assert.equal((await rpc(SERVICE, 'crypto_sweep_candidates', { p_network: 'TRC20', p_min: 50, p_limit: 5 })).length, 0);
+await expectError(rpc(SERVICE, 'crypto_sweep_start', { p_network: 'TRC20', p_address: depTron, p_amount: 13, p_destination: valid[1], p_kind: 'cold', p_state: 'funding', p_gas_txid: tx(10) }), 'invalid_sweep');
+const sweepId = await rpc(SERVICE, 'crypto_sweep_start', { p_network: 'TRC20', p_address: depTron, p_amount: 12, p_destination: valid[1], p_kind: 'cold', p_state: 'funding', p_gas_txid: tx(10), p_gas_amount: 13000000 });
+await expectError(rpc(SERVICE, 'crypto_sweep_start', { p_network: 'TRC20', p_address: depTron, p_amount: 12, p_destination: valid[1], p_kind: 'cold', p_state: 'funding' }), 'sweep_active');
+assert.equal((await rpc(SERVICE, 'crypto_sweep_candidates', { p_network: 'TRC20', p_min: 10 })).length, 0);
+assert.equal((await rpc(SERVICE, 'crypto_sweeps_active', { p_network: 'TRC20' }))[0].hd_index, idxB);
+assert.equal(await rpc(SERVICE, 'crypto_sweep_update', { p_id: sweepId, p_state: 'done' }), false, 'a sweep still funding can only go on to sending');
+assert.equal(await rpc(SERVICE, 'crypto_sweep_update', { p_id: sweepId, p_state: 'sending', p_txid: tx(11), p_raw: '{}', p_amount: 12 }), true);
+assert.equal(await rpc(SERVICE, 'crypto_sweep_update', { p_id: sweepId, p_state: 'done' }), true);
+assert.equal(await rpc(SERVICE, 'crypto_sweep_update', { p_id: sweepId, p_state: 'failed' }), false, 'a finished sweep stays finished');
+const [swept] = await q(`select credited_unswept::float as unswept, swept_total::float as swept from public.deposit_addresses where address = $1`, [depTron]);
+assert.deepEqual(swept, { unswept: 0, swept: 12 });
+ok('a sweep goes funding -> sending -> done once, and takes the amount off what the address holds for players');
+
+// Payouts.
+await db.query(`update public.app_settings set value = jsonb_set(value, '{payout_hour}', '0') where key = 'crypto_auto'`);
+const beforeW = Number((await rpc(usdtPlayer, 'me')).balance);
+await db.query(`select public.wallet_apply($1, 5000, 'adjustment', 'test top-up')`, [usdtPlayer.id]);
+await db.query(`insert into public.deposits (reference, user_id, method, amount, status) values ('DEP-TESTUSDT', $1, 'mtn', 10, 'completed')`, [usdtPlayer.id]);
+// The amount less the withdrawal fee, in USD at 14.6 GHS, less the 0.1 USDT network fee, rounded down to cents.
+const feeRate = (await rpc(admin, 'admin_settings')).find((s) => s.key === 'withdraw_limits').value.fee_rate;
+const usdtFor = (ghs) => Math.floor(((ghs - Math.round(ghs * feeRate * 100) / 100) / 14.6 - 0.1) * 100) / 100;
+await db.query(`update public.app_settings set value = jsonb_set(value, '{network_fee,BEP20}', '5') where key = 'crypto_auto'`);
+await expectError(rpc(usdtPlayer, 'request_withdrawal', { p_amount: 60 }), 'crypto_amount_too_small');
+await db.query(`update public.app_settings set value = jsonb_set(value, '{network_fee,BEP20}', '0.1') where key = 'crypto_auto'`);
+const usdtW = await rpc(usdtPlayer, 'request_withdrawal', { p_amount: 100 });
+const usdt100 = usdtFor(100);
+assert.deepEqual([usdtW.network, Number(usdtW.crypto_amount), Number(usdtW.crypto_fee), usdtW.crypto_state, usdtW.crypto_raw], ['BEP20', usdt100, 0.1, 'review', undefined]);
+let due = await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' });
+assert.deepEqual([due.due, due.items.length], [false, 0], 'nothing is paid before an admin approves it');
+await db.query(`update public.withdrawals set created_at = now() - interval '1 day' where id = $1`, [usdtW.id]);
+assert.equal((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' })).items.length, 0, 'not even once its payout time has passed');
+let listed = (await rpc(admin, 'admin_withdrawals', { p_status: 'review' })).find((w) => w.id === usdtW.id);
+assert.deepEqual([listed.crypto_state, listed.due_now, listed.country, listed.flags], ['review', true, 'GH', ['address_changed']]);
+assert.deepEqual([Number(listed.deposited), Number(listed.deposits), Number(listed.withdrawn)], [10, 1, 0]);
+await expectError(rpc(usdtPlayer, 'admin_approve_withdrawals', { p_ids: [usdtW.id] }), 'forbidden');
+await expectError(rpc(admin, 'admin_approve_withdrawals', { p_ids: [] }), 'invalid_request');
+assert.deepEqual(await rpc(admin, 'admin_approve_withdrawals', { p_ids: [usdtW.id] }), { approved: 1, skipped: 0 });
+let [wrow] = await q(`select crypto_state, crypto_approved_by, crypto_approved_at is not null as at from public.withdrawals where id = $1`, [usdtW.id]);
+assert.deepEqual(wrow, { crypto_state: 'queued', crypto_approved_by: admin.id, at: true });
+due = await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' });
+assert.deepEqual(due.items.map((i) => [i.id, Number(i.amount), i.destination]), [[usdtW.id, usdt100, payee]]);
+ok('USDT withdrawals are worked out in USDT, wait for an admin, and are paid once approved; the admin sees the player and what to check');
+
+assert.equal(await rpc(SERVICE, 'crypto_payout_claim', { p_withdrawal: usdtW.id, p_txid: `0x${tx(20)}`, p_raw: '0xsigned', p_from: randomBsc() }), true);
+assert.equal(await rpc(SERVICE, 'crypto_payout_claim', { p_withdrawal: usdtW.id, p_txid: `0x${tx(21)}`, p_raw: '0xother', p_from: randomBsc() }), false, 'never claimed twice');
+await expectError(rpc(usdtPlayer, 'cancel_withdrawal', { p_withdrawal: usdtW.id }), 'withdrawal_sending');
+await expectError(rpc(admin, 'admin_review_withdrawal', { p_withdrawal: usdtW.id, p_paid: false, p_note: 'no' }), 'withdrawal_sending');
+assert.deepEqual(await rpc(admin, 'admin_decline_withdrawals', { p_ids: [usdtW.id], p_note: 'no' }), { declined: 0, skipped: 1 }, 'not declined on its way');
+assert.equal((await rpc(SERVICE, 'crypto_payouts_sending', { p_network: 'BEP20' }))[0].raw, '0xsigned');
+assert.equal(Number((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' })).sent_24h), usdt100);
+assert.equal(await rpc(SERVICE, 'crypto_payout_result', { p_withdrawal: usdtW.id, p_result: 'paid' }), true);
+[wrow] = await q(`select status, payout_reference, crypto_state, processed_at is not null as processed from public.withdrawals where id = $1`, [usdtW.id]);
+assert.deepEqual(wrow, { status: 'paid', payout_reference: `0x${tx(20)}`, crypto_state: null, processed: true });
+const [run] = await q(`select paid_count, paid_usdt::float as usdt from public.crypto_payout_runs where network = 'BEP20'`);
+assert.deepEqual(run, { paid_count: 1, usdt: usdt100 });
+assert.equal(Number((await rpc(usdtPlayer, 'me')).balance), cents(beforeW + 5000 + 10 - 100));
+ok('a payout is recorded before it is sent, can\'t be claimed twice, cancelled or declined on the way, and is paid once confirmed');
+
+const ownRows = await as(db, usdtPlayer, `select id, status, crypto_state, crypto_amount, crypto_txid, crypto_approved_at, payout_reference from public.withdrawals`);
+assert.ok(ownRows.some((w) => w.id === usdtW.id && w.payout_reference === `0x${tx(20)}`));
+for (const column of ['crypto_raw', 'crypto_hold', 'crypto_error', 'crypto_approved_by', 'reviewed_by']) {
+  await expectError(as(db, usdtPlayer, `select ${column} from public.withdrawals`), 'permission denied');
+}
+ok('players read their own withdrawals, but not the signed transaction, hold reasons or who reviewed them');
+
+// The payout time: approved, a request made before it is paid at once; one made after it waits
+// for the next day's.
+await db.query(`update public.profiles set payout_updated_at = now() - interval '3 days' where id = $1`, [usdtPlayer.id]);
+const late = await rpc(usdtPlayer, 'request_withdrawal', { p_amount: 60 });
+let stats = await rpc(admin, 'admin_withdrawal_stats');
+assert.deepEqual([stats.payout_hour, stats.review.count, stats.review.now, stats.review.next], [0, 1, 0, 1], 'made after the payout time: the next payout');
+assert.equal(Number(stats.review.next_usdt), usdtFor(60));
+assert.ok(stats.next_cutoff - stats.last_cutoff === 24 * 3600 * 1000 && stats.last_cutoff <= Date.now());
+listed = (await rpc(admin, 'admin_withdrawals', { p_status: 'review' })).find((w) => w.id === late.id);
+assert.deepEqual([listed.due_now, listed.flags], [false, []]);
+await rpc(admin, 'admin_approve_withdrawals', { p_ids: [late.id] });
+assert.equal((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' })).items.length, 0, 'approved after the payout time: waits for the next day');
+await db.query(`update public.withdrawals set created_at = now() - interval '1 day' where id = $1`, [late.id]);
+assert.deepEqual((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' })).items.map((i) => i.id), [late.id], 'a day later it is paid');
+const wstateNow = await rpc(usdtPlayer, 'withdraw_state');
+assert.equal(wstateNow.crypto.next_payout_at - wstateNow.crypto.last_payout_at, 24 * 3600 * 1000);
+await rpc(usdtPlayer, 'cancel_withdrawal', { p_withdrawal: late.id });
+ok('approved, a request made before the payout time is paid that day (at once if later), one made after it the next day');
+
+// A failed payout stays with the admin; one that provably never went out goes back in the queue.
+const usdtW2 = await rpc(usdtPlayer, 'request_withdrawal', { p_amount: 200 });
+await db.query(`update public.withdrawals set created_at = now() - interval '1 day' where id = $1`, [usdtW2.id]);
+await rpc(admin, 'admin_crypto_withdrawal', { p_withdrawal: usdtW2.id, p_action: 'approve' });
+due = await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' });
+assert.deepEqual(due.items.map((i) => i.id), [usdtW2.id], 'approved one by one too');
+await rpc(SERVICE, 'crypto_payout_claim', { p_withdrawal: usdtW2.id, p_txid: `0x${tx(30)}`, p_raw: '0x1', p_from: randomBsc() });
+await rpc(SERVICE, 'crypto_payout_result', { p_withdrawal: usdtW2.id, p_result: 'requeue', p_note: 'expired unseen' });
+[wrow] = await q(`select crypto_state, crypto_txid from public.withdrawals where id = $1`, [usdtW2.id]);
+assert.deepEqual(wrow, { crypto_state: 'queued', crypto_txid: null });
+await rpc(SERVICE, 'crypto_payout_claim', { p_withdrawal: usdtW2.id, p_txid: `0x${tx(31)}`, p_raw: '0x2', p_from: randomBsc() });
+await rpc(SERVICE, 'crypto_payout_result', { p_withdrawal: usdtW2.id, p_result: 'failed', p_note: 'reverted' });
+assert.equal((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' })).items.length, 0, 'a failed payout is not retried by itself');
+await rpc(admin, 'admin_crypto_withdrawal', { p_withdrawal: usdtW2.id, p_action: 'retry' });
+assert.equal((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' })).items.length, 1);
+const before3 = Number((await rpc(usdtPlayer, 'me')).balance);
+await rpc(usdtPlayer, 'cancel_withdrawal', { p_withdrawal: usdtW2.id });
+assert.equal(Number((await rpc(usdtPlayer, 'me')).balance), cents(before3 + 200));
+ok('failed payouts wait for an admin (retry or refund), and an approved one can still be cancelled');
+
+// Mass approval and decline: what the admin selected, or all of those shown.
+const big = await rpc(usdtPlayer, 'request_withdrawal', { p_amount: 4500 });
+const small = await rpc(usdtPlayer, 'request_withdrawal', { p_amount: 150 });
+const momoPayee = await signup({ name: 'Momo Payee', phone: '+233245580005', ip: '41.76.0.5' });
+await rpc(momoPayee, 'set_payout_account', { p_method: 'mtn', p_destination: '0245580005', p_name: 'Momo Payee' });
+await db.query(`select public.wallet_apply($1, 500, 'adjustment', 'test')`, [momoPayee.id]);
+await db.query(`insert into public.deposits (reference, user_id, method, amount, status) values ('DEP-TESTMOMO', $1, 'mtn', 10, 'completed')`, [momoPayee.id]);
+const momoW = await rpc(momoPayee, 'request_withdrawal', { p_amount: 100 });
+listed = await rpc(admin, 'admin_withdrawals', { p_status: 'review' });
+assert.ok([big.id, small.id, momoW.id].every((id) => listed.some((w) => w.id === id)), 'mobile money waits for the admin too');
+assert.ok(listed.find((w) => w.id === big.id).flags.includes('large'), 'big ones are flagged');
+stats = await rpc(admin, 'admin_withdrawal_stats');
+assert.deepEqual([stats.review.count, Number(stats.review.usdt)], [2, cents(usdtFor(4500) + usdtFor(150))]);
+assert.ok(stats.momo.count >= 1 && Number(stats.momo.ghs) >= Number(momoW.net_amount));
+assert.deepEqual(await rpc(admin, 'admin_approve_withdrawals', { p_ids: [small.id, momoW.id] }), { approved: 1, skipped: 1 }, 'mobile money is paid by hand');
+assert.equal((await rpc(admin, 'admin_withdrawals', { p_status: 'approved' })).some((w) => w.id === small.id), true);
+const beforeDecline = Number((await rpc(usdtPlayer, 'me')).balance);
+assert.deepEqual(await rpc(admin, 'admin_decline_withdrawals', { p_ids: [big.id, small.id], p_note: 'Please contact support' }), { declined: 2, skipped: 0 });
+assert.equal(Number((await rpc(usdtPlayer, 'me')).balance), cents(beforeDecline + 4500 + 150), 'declined amounts go back to the balance');
+[wrow] = await q(`select status, admin_note from public.withdrawals where id = $1`, [big.id]);
+assert.deepEqual(wrow, { status: 'rejected', admin_note: 'Please contact support' });
+stats = await rpc(admin, 'admin_withdrawal_stats');
+assert.ok(stats.declined_today.count >= 2 && stats.review.count === 0);
+await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: momoW.id, p_paid: true, p_payout_reference: 'MOMO123' });
+assert.ok((await rpc(admin, 'admin_withdrawal_stats')).paid_today.count >= 2);
+ok('the admin approves or declines a selection or all at once (declined ones refunded), and sees the day\'s figures');
+
+// A payout address that became one of our deposit addresses after it was saved: held, not sent.
+const looper = await signup({ name: 'Crypto Looper', phone: '+233245580003', ip: '41.76.0.3' });
+const loopAddr = randomBsc();
+await rpc(looper, 'set_payout_account', { p_method: 'usdt_bep20', p_destination: loopAddr.toLowerCase(), p_name: 'Crypto Looper' });
+await db.query(`update public.profiles set payout_updated_at = now() - interval '3 days' where id = $1`, [looper.id]);
+const other = await signup({ name: 'Crypto Other', phone: '+233245580004', ip: '41.76.0.4' });
+await rpc(SERVICE, 'crypto_register_addresses', {
+  p_user: other.id, p_index: await rpc(SERVICE, 'crypto_hd_index', { p_user: other.id }), p_tron: randomTron(), p_bsc: loopAddr,
+});
+await db.query(`select public.wallet_apply($1, 500, 'adjustment', 'test')`, [looper.id]);
+await db.query(`insert into public.deposits (reference, user_id, method, amount, status) values ('DEP-TESTLOOP', $1, 'mtn', 10, 'completed')`, [looper.id]);
+const loopW = await rpc(looper, 'request_withdrawal', { p_amount: 100 });
+await db.query(`update public.withdrawals set created_at = now() - interval '1 day' where id = $1`, [loopW.id]);
+assert.ok((await rpc(admin, 'admin_withdrawals', { p_status: 'review' })).find((w) => w.id === loopW.id).flags.includes('site_address'));
+await rpc(admin, 'admin_approve_withdrawals', { p_ids: [loopW.id] });
+await rpc(SERVICE, 'crypto_payout_due', { p_network: 'BEP20' });
+[wrow] = await q(`select crypto_state, crypto_hold from public.withdrawals where id = $1`, [loopW.id]);
+assert.deepEqual(wrow, { crypto_state: 'held', crypto_hold: "The payout address is one of this site's deposit addresses" });
+ok("a payout to one of this site's own deposit addresses is flagged, and held even once approved");
+
+// Jobs, keys and settings.
+assert.equal(await rpc(SERVICE, 'crypto_lease', { p_key: 'tick', p_seconds: 60 }), true);
+assert.equal(await rpc(SERVICE, 'crypto_lease', { p_key: 'tick', p_seconds: 60 }), false);
+await rpc(SERVICE, 'crypto_release', { p_key: 'tick', p_result: { ok: true } });
+assert.equal(await rpc(SERVICE, 'crypto_lease', { p_key: 'tick', p_seconds: 60 }), true);
+await rpc(SERVICE, 'crypto_release', { p_key: 'tick', p_result: { ok: true } });
+const hotT = randomTron();
+const hotB = randomBsc();
+assert.equal(await rpc(SERVICE, 'crypto_check_keys', { p_tron_hot: hotT, p_bsc_hot: hotB }), true);
+assert.equal(await rpc(SERVICE, 'crypto_check_keys', { p_tron_hot: hotT, p_bsc_hot: hotB }), true);
+assert.equal(await rpc(SERVICE, 'crypto_check_keys', { p_tron_hot: randomTron(), p_bsc_hot: hotB }), false, 'a different seed stops the jobs');
+assert.equal(await rpc(SERVICE, 'crypto_cron_call'), null, 'no scheduler call until the URL and secret are set');
+for (const [key, value] of [
+  ['crypto_auto', { networks: { TRC20: true, BEP20: true }, payout_hour: 24, network_fee: { TRC20: 2, BEP20: 0.1 } }],
+  ['crypto_auto', { networks: { TRC20: 'yes', BEP20: true }, payout_hour: 16, network_fee: { TRC20: 2, BEP20: 0.1 } }],
+  ['crypto_rules', { auto_max_usd: 300, address_hold_hours: 24, sweep_min: { TRC20: 0, BEP20: 2 } }],
+  ['crypto_cron', { url: 'ftp://x', secret: '' }],
+  ['crypto_cron', { url: 'https://xgame.example.com', secret: 'short' }],
+]) {
+  await expectError(rpc(admin, 'admin_update_setting', { p_key: key, p_value: JSON.stringify(value) }), 'invalid_setting_value');
+}
+await rpc(admin, 'admin_update_setting', { p_key: 'crypto_cron', p_value: JSON.stringify({ url: 'https://xgame.example.com', secret: 'a'.repeat(40) }) });
+assert.equal((await rpc(ANON, 'get_public_settings')).crypto_cron, undefined, 'the scheduler secret is never sent to the app');
+const cov = await rpc(admin, 'admin_crypto_overview');
+assert.deepEqual([cov.settings.cron_url, cov.settings.cron_secret_set, cov.settings.cron_secret], ['https://xgame.example.com', true, undefined]);
+assert.deepEqual([Number(cov.networks.TRC20.credited_today), Number(cov.networks.BEP20.paid_today.usdt), cov.keys.TRC20], [12, usdt100, hotT]);
+assert.ok((await rpc(admin, 'admin_overview')).crypto_attention >= 0);
+await expectError(rpc(usdtPlayer, 'admin_crypto_overview'), 'forbidden');
+for (const sql of [
+  `select public.crypto_settle_address('TRC20', 'x', 1)`,
+  `select public.crypto_payout_claim('${usdtW.id}', 'x', 'x', 'x', null)`,
+  `select public.crypto_sweep_start('TRC20', 'x', 1, 'x', 'cold', 'funding')`,
+  `select public.crypto_register_addresses('${usdtPlayer.id}', 1, 'x', 'y')`,
+  `select public.crypto_lease('tick', 60)`,
+  `select public.crypto_cron_call()`,
+]) {
+  await expectError(as(db, usdtPlayer, sql), 'permission denied');
+}
+await expectError(as(db, usdtPlayer, `select * from public.deposit_addresses`), 'permission denied');
+await expectError(as(db, usdtPlayer, `select * from public.crypto_transfers`), 'permission denied');
+ok('one job run at a time, a changed seed stops everything, settings are checked and the scheduler secret stays private');
+
+// ---------------------------------------------------------------------------
 console.log('\nRunning the migrations again');
 // Two accounts made on one phone (two browsers) before device signatures existed.
 const oldA = await signup({ name: 'Old Safari', phone: '+233245559001', ip: '41.70.0.1' });
@@ -944,7 +1221,7 @@ await q(`update public.device_events set components = $2, sig = null, hw_sig = n
 await q(`update public.device_events set components = $2, sig = null, hw_sig = null, created_at = now() + interval '1 minute' where user_id = $1`, [oldB.id, JSON.stringify(iphone('chrome', oldPhone))]);
 const { readFileSync } = await import('node:fs');
 // Pasted again in order, as the SQL editor would run them.
-for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql']) {
+for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql', '20261108120000_crypto_auto.sql']) {
   await db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 }
 assert.equal((await rpc(oldA, 'me')).session_verified, true);
@@ -955,7 +1232,8 @@ ok('the payments migration runs twice safely, and links devices used by two olde
 assert.deepEqual((await rpc(admin, 'admin_settings')).find((s) => s.key === 'game_limits').value, gameLimits);
 assert.deepEqual([Number((await rpc(odds, 'rb_state')).rate), (await rpc(admin, 'admin_plans')).length], [1.9, 2]);
 assert.equal((await rpc(admin, 'players_now', {})).real, true);
-ok('so do the later ones: game settings, plans and the crowd all survive');
+assert.deepEqual([(await rpc(usdtPlayer, 'withdraw_state')).crypto.payout_hour, Number((await rpc(admin, 'admin_crypto_overview')).networks.TRC20.unswept)], [0, 0]);
+ok('so do the later ones: game settings, plans, the crowd and USDT all survive');
 
 // Ledger still matches every balance
 const [{ bad: bad2 }] = await q(`

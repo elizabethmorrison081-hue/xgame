@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { Icon } from '@/components/icon';
 import type { IconName } from '@/components/icon-names';
-import { formatMoney } from '@/lib/money';
+import { useMoney } from '@/components/app/app-provider';
 import { countdown, planIcon, shortDate, TIER_TONE, type PlanOrder } from './types';
 
 /** The player's running plans: how far through the cycle, what they've earned, when the next income lands. */
@@ -27,6 +27,7 @@ export function MyPlans({ orders, now, onBrowse }: { orders: PlanOrder[]; now: n
 }
 
 function OrderCard({ order: o, now }: { order: PlanOrder; now: number }) {
+  const money = useMoney();
   const tone = TIER_TONE[o.tier] ?? TIER_TONE.primary;
   const done = Math.min(100, (o.days_paid / Math.max(1, o.days)) * 100);
   const next = o.next_income_at;
@@ -48,8 +49,8 @@ function OrderCard({ order: o, now }: { order: PlanOrder; now: number }) {
           <p className="font-body-sm text-body-sm text-on-surface-variant">Bought {shortDate(o.started_at)}</p>
         </div>
         <div className="shrink-0 text-right">
-          <span className="block font-label-lg text-label-lg text-primary font-extrabold tabular-nums">+{formatMoney(o.earned)}</span>
-          <span className="block font-label-sm text-label-sm text-on-surface-variant">earned GHS</span>
+          <span className="block font-label-lg text-label-lg text-primary font-extrabold tabular-nums">+{money.number(o.earned)}</span>
+          <span className="block font-label-sm text-label-sm text-on-surface-variant">earned {money.code}</span>
         </div>
       </div>
 
@@ -59,7 +60,7 @@ function OrderCard({ order: o, now }: { order: PlanOrder; now: number }) {
             Day {o.days_paid} of {o.days}
           </span>
           <span className="tabular-nums">
-            {formatMoney(o.earned)} / {formatMoney(o.total_return)} GHS
+            {money.number(o.earned)} / {money.format(o.total_return)}
           </span>
         </div>
         <div className="h-2 rounded-full bg-surface-container-highest overflow-hidden">
@@ -68,8 +69,8 @@ function OrderCard({ order: o, now }: { order: PlanOrder; now: number }) {
       </div>
 
       <div className="grid grid-cols-3 gap-space-xs pt-space-xs border-t border-white/5 text-center">
-        <Figure label="Paid" value={`${formatMoney(o.price)}`} />
-        <Figure label="Daily" value={`+${formatMoney(o.daily_income)}`} tone="text-primary" />
+        <Figure label="Paid" value={money.number(o.price)} />
+        <Figure label="Daily" value={`+${money.number(o.daily_income)}`} tone="text-primary" />
         <Figure label="Next income" value={next === null ? '—' : next <= now ? 'Arriving…' : countdown(next - now)} mono />
       </div>
     </article>
@@ -78,6 +79,7 @@ function OrderCard({ order: o, now }: { order: PlanOrder; now: number }) {
 
 /** Plans that have paid all their days. */
 export function PlanHistory({ orders }: { orders: PlanOrder[] }) {
+  const money = useMoney();
   if (orders.length === 0) return <EmptyNote icon="history" text="Plans that have finished their cycle will show up here." />;
   return (
     <ul className="rounded-lg bg-surface-container divide-y divide-white/5">
@@ -86,10 +88,10 @@ export function PlanHistory({ orders }: { orders: PlanOrder[] }) {
           <div className="flex flex-col min-w-0">
             <span className="font-label-lg text-label-lg text-on-surface font-semibold truncate">{o.name}</span>
             <span className="font-body-sm text-body-sm text-on-surface-variant">
-              Paid {formatMoney(o.price)} GHS · {o.days} days · finished {shortDate(o.completed_at)}
+              Paid {money.format(o.price)} · {o.days} days · finished {shortDate(o.completed_at)}
             </span>
           </div>
-          <span className="font-label-lg text-label-lg text-primary font-bold tabular-nums">+{formatMoney(o.earned)} GHS</span>
+          <span className="font-label-lg text-label-lg text-primary font-bold tabular-nums">+{money.format(o.earned)}</span>
         </li>
       ))}
     </ul>

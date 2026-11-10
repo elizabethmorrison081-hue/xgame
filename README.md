@@ -13,9 +13,10 @@ online" below); admins always see the real numbers.
    `supabase/migrations`, oldest first (or `supabase db push` with the CLI):
    `20261031120000_apex_backend.sql` (the backend), `20261102150000_xgame_brand.sql` (XGAME names and
    `XGAME-` invite codes; old `APEX-` invite codes keep working), `20261103180000_payments_admin.sql`
-   (MoMo SMS deposits, withdrawal rules, the admin dashboard), `20261104120000_house_edge.sql` and
-   `20261107120000_plans_crowds_odds.sql` (game odds, the simulated crowd, investment plans). Paste a
-   new migration before deploying the app that needs it.
+   (MoMo SMS deposits, withdrawal rules, the admin dashboard), `20261104120000_house_edge.sql`,
+   `20261107120000_plans_crowds_odds.sql` (game odds, the simulated crowd, investment plans) and
+   `20261108120000_crypto_auto.sql` (automatic USDT, off until you turn it on). Paste a new
+   migration before deploying the app that needs it.
 3. **Add the server key.** Supabase Dashboard → Project Settings → API Keys → Secret keys, and put it in
    `.env.local` as `SUPABASE_SECRET_KEY=...` (see `.env.example`). It stays on the server; sign-up,
    the device check and Bottle Flip need it.
@@ -102,13 +103,15 @@ header your host sets (e.g. `cf-ipcountry` behind Cloudflare), since visitors ca
 
 ## How money moves
 
-Everything is in cedis (GHS). Every balance change goes through one SQL function that also writes the
-ledger (`wallet_transactions`), and the wallet updates live in the app via Supabase Realtime.
+The ledger is in cedis (GHS); players see their own currency (see below). Every balance change goes
+through one SQL function that also writes the ledger (`wallet_transactions`), and the wallet updates
+live in the app via Supabase Realtime.
 
 - **Deposits**: MoMo requests show your merchant number and a reference; the player pays and enters
   the transaction ID. Crypto shows your address as a QR code; the player enters the USD value and
   transaction hash. An admin checks the payment and approves it, which credits the wallet once.
-  Setting `status = 'completed'` in the table editor does the same.
+  Setting `status = 'completed'` in the table editor does the same. With automatic USDT on (below),
+  each player gets their own TRC-20 and BEP-20 address instead, and deposits credit themselves.
 - **Withdrawals**: the amount (with a 1% fee) is held when requested; marking it paid finishes it,
   rejecting or cancelling refunds it. A completed deposit is required before the first withdrawal
   (`withdraw_requires_deposit`).
@@ -136,6 +139,92 @@ ledger (`wallet_transactions`), and the wallet updates live in the app via Supab
   (a scheduled job with pg_cron every minute, or when the player next opens Invest). Editing a plan
   changes it for new buyers only. The old staking pools take no new stakes.
 
+## Automatic USDT (TRC-20 and BEP-20)
+
+Free software, run by this app: no payment provider and no monthly fee. You pay only the networks'
+own fees (on TRON about 13 to 27 TRX per USDT transfer, less if you stake TRX for energy; on BNB
+Smart Chain a fraction of a cent).
+
+- **Deposits.** Each player gets their own USDT address on TRON and on BNB Smart Chain (the Deposit
+  screen's crypto tab, with a QR code). The server watches it and credits the deposit in GHS (at
+  `fx_ghs_per_usd`) once the network has confirmed it and the address really holds it, about a
+  minute on TRON and seconds on BNB Smart Chain. Below the minimum (`crypto_deposit_min_usd`),
+  transfers add up until they reach it.
+- **Collecting.** Deposits stay on the player's address until it holds 50 USDT (`sweep_min`, on
+  both networks; each move costs a fee). Then the server sends it the TRX / BNB for the fee from the
+  payout wallet and moves its USDT to the payout wallet, up to its float (`CRYPTO_HOT_TARGET_USD`),
+  or else to your own wallet (`CRYPTO_COLD_TRON` / `CRYPTO_COLD_BSC`).
+- **Payouts, after your approval.** Players save a USDT TRC-20 or BEP-20 address as their payout
+  account. A withdrawal is worked out in USDT when requested (the GHS amount less the withdrawal
+  fee, at the rate, less the network fee) and waits for you in Admin > Withdrawals. Once you approve
+  it, the server sends it: a request made before the day's payout time (16:00 platform time, Admin >
+  Crypto wallets > Payout time) goes out that day, at once if 16:00 has passed; a request made
+  after 16:00 goes out at 16:00 the next day.
+- **Admin > Withdrawals** shows the day's figures (to approve, sent at once or at the next payout
+  time, mobile money to pay, approved, paid and declined today) and every request with the player:
+  balance, deposits, past withdrawals, what they played and won, country, account age, linked
+  accounts, and warnings (payout address changed just before, large amount, never deposited,
+  account suspended). Approve or decline one, the ones you tick, or all shown; a decline refunds the
+  player with the reason you give. Mobile money is still sent by hand and marked paid.
+
+### Set it up
+
+1. Paste `supabase/migrations/20261108120000_crypto_auto.sql` in the SQL Editor (after the plans
+   migration). Nothing changes for players until a network is turned on.
+2. On your own computer (Node 22.18 or newer): `npm run crypto:setup`. It makes the 24-word deposit seed and the
+   scheduler secret and shows the payout wallet's addresses. **Write the 24 words on paper.** Anyone
+   with them controls every deposit address and the payout wallet. Never paste them in a chat, an
+   email, a screenshot or the database, and never change them later (players' addresses come from
+   them; the server stops everything if they change).
+3. Get a free API key at [trongrid.io](https://www.trongrid.io).
+4. Where the app is hosted (e.g. Vercel > Settings > Environment Variables), set `CRYPTO_MNEMONIC`,
+   `CRYPTO_CRON_SECRET`, `TRONGRID_API_KEY`, and your own wallets `CRYPTO_COLD_TRON` and
+   `CRYPTO_COLD_BSC` (addresses from a wallet whose keys only you hold, such as a hardware wallet),
+   then redeploy. The optional limits are in `.env.example`. To run it on your computer too, fill in
+   the same names in `.env.local`; `npm run crypto:setup -- --check` checks them all (that the seed
+   and addresses are valid and TronGrid takes the key) without showing any of them.
+5. Fund the payout wallet (`npm run crypto:setup -- --show` shows it again): TRX and BNB for
+   fees, and the USDT a day's payouts need.
+6. Admin > Crypto wallets: put in the app's address and the scheduler secret and press **Save &
+   schedule** (the database then calls `/api/crypto/tick` every minute; it needs the pg_cron and
+   pg_net extensions, which Supabase has). **Run now** checks it works. Then turn on TRON and BNB
+   Smart Chain.
+
+### What keeps it safe
+
+- The seed lives only in the server's environment, never in the database or the browser. Your own
+  wallets and the limits on a single payout, a day's payouts and the payout wallet's float are set
+  there too, so even a database or admin account that is broken into can't send money elsewhere or
+  pay out more.
+- Nothing is paid out before you approve it, and the server still refuses one above its own limit,
+  to a suspended account or to one of the site's own deposit addresses.
+- The payout wallet holds only the float; everything else goes to your wallet, whose keys never
+  touch the server.
+- Each transaction is checked before it is signed (the exact USDT transfer, to the saved address),
+  recorded before it is sent, and a withdrawal can be claimed for paying only once, so nothing is
+  paid twice. One whose outcome is unknown is resent as the same transaction; it is replaced only
+  when it provably never landed (on TRON once it expired unseen). On BNB Smart Chain the payout
+  wallet sends one transaction at a time, and a payout that can't be confirmed waits for you.
+- Deposits are credited only once confirmed and only up to what the address really holds.
+- Players can't see the payout internals (the signed transaction, hold reasons).
+- `npm run test:crypto` runs the jobs against the migrations and a simulated chain;
+  `npm run test:crypto -- --live` also reads the real networks (nothing is sent).
+
+The free services have limits: TronGrid's free key allows plenty for a small site (the server
+spaces its requests and retries when told to slow down), and the free BNB Smart Chain nodes can be
+swapped for your own with `BSC_RPC_URL` / `BSC_LOGS_RPC_URL`.
+
+## Money in each player's currency
+
+The ledger is in cedis (GHS), but each player sees amounts in their own country's currency (from the
+country they signed up with): the USDT value of their cedis (at `fx_ghs_per_usd`) at today's
+exchange rate. A player in Nigeria with 10 USDT sees about 13,400 NGN; Ghana sees cedis as before.
+Balances, games (stakes and wins), plans, rewards, the team bonus, deposits and withdrawals all
+follow it, and amounts players type (stakes, withdrawals) are turned back into cedis for the server.
+Mobile money stays in cedis, since that is what is paid. Rates come free from the browser
+(jsDelivr's currency API, with two fallbacks) and are kept for 12 hours; until a rate is in, the
+player sees US dollars, the USDT value itself. Admin screens stay in cedis.
+
 ## Players online
 
 The app reports which screen it is on every 15 seconds (`players_now`). Players are shown a
@@ -158,7 +247,11 @@ switch on once `support_contacts` is filled in.
 - `npm run dev`, `npm run build`, `npm run start`, `npm run lint`
 - `npm run test:db`: runs the migration in an in-process Postgres and checks sign-up and device
   rules, RLS, the ledger, games and their odds, rewards, referrals, payments, investment plans, the
-  simulated crowd, the admin dashboard and the game list (81 checks).
+  simulated crowd, the admin dashboard, the game list and automatic USDT with admin approval (94
+  checks).
+- `npm run test:crypto`: the automatic USDT jobs against the migrations and a simulated chain
+  (add `-- --live` to also read TRON and BNB Smart Chain; nothing is sent).
+- `npm run test:money`: amounts in each player's currency (add `-- --live` to read today's rates).
 - `npm run test:sms`: reads real MTN, Telecel and AT payment SMS. `npm run test:geo`: how a
   visitor's country is read from headers and addresses (add `-- --live` to ask the lookup services).
 - `npm run fonts`: re-downloads the icon font after adding a name to `src/components/icon-names.ts`.

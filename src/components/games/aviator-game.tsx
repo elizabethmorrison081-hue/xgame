@@ -3,13 +3,13 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import aviatorSky from '@/assets/art/aviator-sky.svg';
-import { useApp } from '@/components/app/app-provider';
+import { useApp, useMoney } from '@/components/app/app-provider';
 import { BrandMark } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
 import type { IconName } from '@/components/icon-names';
 import { rpc } from '@/lib/api';
 import { ApiError, friendlyMessage } from '@/lib/errors';
-import { formatMoney, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { playSound, setSoundSettings, useMusic, usePreloadSounds, useSoundSettings, type Playing } from '@/lib/sound';
 import { AVIATOR, AVIATOR_MUSIC, AVIATOR_PRELOAD } from './game-sounds';
 import { StakeInput } from './stake-input';
@@ -100,17 +100,25 @@ type SlotSettings = { amount: number; tab: 'bet' | 'auto'; autoBet: boolean; aut
 
 type Frame = { phase: Phase; waitLeft: number; flightMs: number; crashedMs: number; multiplier: number };
 
-const START_SLOT: SlotSettings = { amount: 1, tab: 'bet', autoBet: false, autoCashout: false, autoCashoutAt: 2 };
+/** As kept: the stake is null until the player sets one. */
+type SlotState = Omit<SlotSettings, 'amount'> & { amount: number | null };
+const START_SLOT: SlotState = { amount: null, tab: 'bet', autoBet: false, autoCashout: false, autoCashoutAt: 2 };
 
 export function AviatorGame() {
-  const { profile, balance, setBalance, online, settings } = useApp();
+  const { profile, balance, setBalance, online, settings, money } = useApp();
   const limits = settings.gameLimits.aviator;
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [myHistory, setMyHistory] = useState<HistoryBet[] | null>(null);
   const [state, setState] = useState<AviatorState | null>(null);
   const [frame, setFrame] = useState<Frame>({ phase: 'waiting', waitLeft: 1, flightMs: 0, crashedMs: 0, multiplier: 1 });
-  const [slots, setSlots] = useState<SlotSettings[]>([START_SLOT, START_SLOT]);
+  const [slotState, setSlots] = useState<SlotState[]>([START_SLOT, START_SLOT]);
+  // Stakes not set yet: a round amount in the player's currency, about 1 cedi.
+  const startAmount = Math.min(limits.max, Math.max(limits.min, money.toGhs(money.nice(1))));
+  const slots = useMemo<SlotSettings[]>(
+    () => slotState.map((s) => ({ ...s, amount: s.amount ?? startAmount })),
+    [slotState, startAmount],
+  );
   const [showSecond, setShowSecond] = useState(true);
   const [listTab, setListTab] = useState<'all' | 'previous' | 'top'>('all');
   const [pending, setPending] = useState<[boolean, boolean]>([false, false]);
@@ -257,11 +265,11 @@ export function AviatorGame() {
         showToast(
           `You have cashed out! ${num(bet.cashout_multiplier).toFixed(2)}x`,
           'win',
-          `Win ${formatMoney(num(bet.payout))} GHS`,
+          `Win ${money.format(num(bet.payout))}`,
         );
       }
     }
-  }, [mine, showToast]);
+  }, [mine, showToast, money]);
 
   const placeBet = useCallback(
     async (slot: 0 | 1) => {
@@ -311,7 +319,7 @@ export function AviatorGame() {
         showToast(
           `You have cashed out! ${num(result.bet.cashout_multiplier).toFixed(2)}x`,
           'win',
-          `Win ${formatMoney(num(result.bet.payout))} GHS`,
+          `Win ${money.format(num(result.bet.payout))}`,
         );
       } else {
         const result = await rpc<{ balance: number }>('aviator_cancel', { p_bet: bet.id });
@@ -365,8 +373,8 @@ export function AviatorGame() {
           </div>
           <div className="flex items-center gap-3">
             <div className="flex items-baseline gap-1">
-              <span className="text-primary font-label-lg text-[16px] font-extrabold">{balance === null ? '—' : formatMoney(balance)}</span>
-              <span className="text-white/60 font-label-md text-label-md">GHS</span>
+              <span className="text-primary font-label-lg text-[16px] font-extrabold">{balance === null ? '—' : money.number(balance)}</span>
+              <span className="text-white/60 font-label-md text-label-md">{money.code}</span>
             </div>
             <button
               type="button"
@@ -559,8 +567,8 @@ export function AviatorGame() {
                 </div>
               </div>
               <div className="flex flex-col items-end">
-                <span className="font-label-lg text-[16px] font-extrabold">{formatMoney(totalWin)}</span>
-                <span className="font-label-sm text-label-sm text-white/50">Total win GHS</span>
+                <span className="font-label-lg text-[16px] font-extrabold">{money.number(totalWin)}</span>
+                <span className="font-label-sm text-label-sm text-white/50">Total win {money.code}</span>
               </div>
             </div>
             <BetTableHead />
@@ -678,6 +686,7 @@ type BetPanelProps = {
 };
 
 function BetPanel({ settings, bet, phase, multiplier, busy, min, max, onChange, onPress, corner, onCorner }: BetPanelProps) {
+  const money = useMoney();
   const locked = bet !== null;
   let button: { className: string; title: string; detail?: string; note?: string };
 
@@ -685,7 +694,7 @@ function BetPanel({ settings, bet, phase, multiplier, busy, min, max, onChange, 
     button = {
       className: 'bg-tertiary-container border-tertiary-fixed text-on-tertiary-container shadow-[0_4px_18px_rgba(245,158,11,0.35)]',
       title: 'Cash Out',
-      detail: `${formatMoney(num(bet.amount) * multiplier)} GHS`,
+      detail: money.format(num(bet.amount) * multiplier),
     };
   } else if (bet) {
     button = {
@@ -697,7 +706,7 @@ function BetPanel({ settings, bet, phase, multiplier, busy, min, max, onChange, 
     button = {
       className: 'bg-primary border-primary-fixed text-on-primary shadow-[0_4px_18px_rgba(163,230,53,0.3)]',
       title: 'Bet',
-      detail: `${formatMoney(settings.amount)} GHS`,
+      detail: money.format(settings.amount),
     };
   }
 
@@ -815,12 +824,13 @@ function SwitchTrack({ checked }: { checked: boolean }) {
 }
 
 function BetTableHead({ first = 'User' }: { first?: string }) {
+  const money = useMoney();
   return (
     <div className="grid grid-cols-[1.4fr_1fr_0.8fr_1fr] px-2 pb-1 font-label-sm text-label-sm text-white/40 uppercase">
       <span>{first}</span>
-      <span className="text-right">Bet GHS</span>
+      <span className="text-right">Bet {money.code}</span>
       <span className="text-center">X</span>
-      <span className="text-right">Win GHS</span>
+      <span className="text-right">Win {money.code}</span>
     </div>
   );
 }
@@ -828,6 +838,7 @@ function BetTableHead({ first = 'User' }: { first?: string }) {
 type BetRowProps = { avatar?: number; name: string; bet: number; cashedAt: number | null; lost?: boolean };
 
 function BetRow({ avatar, name, bet, cashedAt, lost }: BetRowProps) {
+  const money = useMoney();
   const won = cashedAt !== null;
   return (
     <div
@@ -837,7 +848,7 @@ function BetRow({ avatar, name, bet, cashedAt, lost }: BetRowProps) {
         {avatar !== undefined && <Avatar seed={avatar} className="w-5 h-5" />}
         {name}
       </span>
-      <span className="text-right text-white/90 tabular-nums">{formatMoney(bet)}</span>
+      <span className="text-right text-white/90 tabular-nums">{money.number(bet)}</span>
       <span className="text-center">
         {won ? (
           <span className={`px-1.5 rounded-full bg-midnight/60 font-bold ${historyColor(cashedAt)}`}>{cashedAt.toFixed(2)}x</span>
@@ -845,7 +856,7 @@ function BetRow({ avatar, name, bet, cashedAt, lost }: BetRowProps) {
           <span className="text-white/30">—</span>
         ) : null}
       </span>
-      <span className="text-right text-white/90 tabular-nums">{won ? formatMoney(bet * cashedAt) : ''}</span>
+      <span className="text-right text-white/90 tabular-nums">{won ? money.number(bet * cashedAt) : ''}</span>
     </div>
   );
 }

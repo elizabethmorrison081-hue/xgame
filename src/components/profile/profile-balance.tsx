@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
-import { formatMoney } from '@/lib/money';
 import { countryName, flagEmoji } from '@/lib/phone';
 
 /** Name, referral code and tier of the signed-in player. */
@@ -26,14 +25,14 @@ export function ProfileIdentity() {
 
 /** Balance row of the profile card. */
 export function ProfileBalance() {
-  const { balance } = useApp();
+  const { balance, money } = useApp();
 
   return (
     <div className="relative mt-space-md flex items-center justify-between rounded bg-surface-container-low/70 px-space-md py-space-sm">
       <div className="flex flex-col">
         <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Wallet balance</span>
         <span className="font-label-lg text-label-lg text-on-surface font-bold tabular-nums">
-          {balance === null ? '—' : `${formatMoney(balance)} GHS`}
+          {balance === null ? '—' : money.format(balance)}
         </span>
       </div>
       <Link

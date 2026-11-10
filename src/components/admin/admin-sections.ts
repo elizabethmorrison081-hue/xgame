@@ -30,12 +30,17 @@ export type Overview = {
   plan_income_today?: number;
   plans_active?: number;
   plans_owed?: number;
+  /** Automatic USDT payouts held or failed, and collections retried in the last day. */
+  crypto_attention?: number;
+  /** Automatic USDT payouts waiting for the payout time or on their way. */
+  crypto_queued?: number;
   recent_users: { id: string; name: string; phone: string; created_at: string }[];
 };
 
 export type Section =
   | 'withdrawals'
   | 'deposits'
+  | 'crypto'
   | 'sms'
   | 'players'
   | 'devices'
@@ -59,14 +64,19 @@ export const SECTIONS: Record<Section, SectionInfo> = {
   withdrawals: {
     label: 'Withdrawals',
     icon: 'arrow_outward',
-    blurb: 'Send the money, then mark each request paid, or refuse it.',
-    badge: (o) => num(o.pending_withdrawals),
+    blurb: 'Approve or decline requests: one, a selection or all. Approved USDT is sent for you; mobile money you send by hand.',
+    badge: (o) => num(o.pending_withdrawals) + num(o.crypto_attention),
   },
   deposits: {
     label: 'Deposits',
     icon: 'add_card',
     blurb: 'Payments that did not confirm themselves. Check and approve.',
     badge: (o) => num(o.pending_deposits),
+  },
+  crypto: {
+    label: 'Crypto wallets',
+    icon: 'account_balance_wallet',
+    blurb: 'Automatic USDT: deposit addresses, the daily payouts, wallet balances and the scheduler.',
   },
   sms: {
     label: 'Payment SMS',
@@ -86,7 +96,7 @@ export const SECTIONS: Record<Section, SectionInfo> = {
 
 /** The dashboard's menu, in the order money and players flow through the app. */
 export const GROUPS: { title: string; sections: Section[] }[] = [
-  { title: 'Money in and out', sections: ['withdrawals', 'deposits', 'sms'] },
+  { title: 'Money in and out', sections: ['withdrawals', 'deposits', 'crypto', 'sms'] },
   { title: 'Players', sections: ['players', 'devices'] },
   { title: 'Games and plans', sections: ['games', 'plans', 'rewards'] },
   { title: 'Settings', sections: ['payments', 'withdraw-rules', 'support'] },

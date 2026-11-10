@@ -1,11 +1,12 @@
 'use client';
 
 import { Icon } from '@/components/icon';
-import { formatMoney } from '@/lib/money';
+import { useMoney } from '@/components/app/app-provider';
 import { multiple, planIcon, TIER_TONE, type Plan } from './types';
 
 /** One plan on sale, laid out as in Kinetic: its terms on the left, its icon and the buy button on the right. */
 export function PlanCard({ plan, onBuy }: { plan: Plan; onBuy: () => void }) {
+  const money = useMoney();
   const tone = TIER_TONE[plan.tier] ?? TIER_TONE.primary;
   const soldOut = plan.max_per_user !== null && plan.owned >= plan.max_per_user;
   const open = plan.status === 'open' && !soldOut;
@@ -22,9 +23,9 @@ export function PlanCard({ plan, onBuy }: { plan: Plan; onBuy: () => void }) {
             )}
           </div>
           <dl className="flex flex-col gap-0.5 font-body-sm text-body-sm">
-            <Term label="Price" value={`${formatMoney(plan.price)} GHS`} />
-            <Term label="Daily income" value={`${formatMoney(plan.daily_income)} GHS`} tone="text-primary font-bold" />
-            <Term label="Total return" value={`${formatMoney(plan.total_return)} GHS`} />
+            <Term label="Price" value={money.format(plan.price)} />
+            <Term label="Daily income" value={money.format(plan.daily_income)} tone="text-primary font-bold" />
+            <Term label="Total return" value={money.format(plan.total_return)} />
             <Term label="Cycle" value={`${plan.days} ${plan.days === 1 ? 'day' : 'days'}`} />
           </dl>
         </div>
@@ -48,7 +49,7 @@ export function PlanCard({ plan, onBuy }: { plan: Plan; onBuy: () => void }) {
         </span>
         <span className={profit >= 0 ? 'text-primary font-bold' : 'text-error font-bold'}>
           {profit >= 0 ? '+' : '−'}
-          {formatMoney(Math.abs(profit))} GHS {profit >= 0 ? 'profit' : 'loss'}
+          {money.format(Math.abs(profit))} {profit >= 0 ? 'profit' : 'loss'}
         </span>
       </div>
       {plan.max_per_user !== null && (

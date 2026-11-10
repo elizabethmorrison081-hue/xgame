@@ -7,6 +7,7 @@ import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { useRemote } from '@/lib/use-remote';
 import { AdminHome } from './admin-home';
+import { CryptoPanel } from './crypto-panel';
 import { isSection, SECTIONS, type Overview, type Section } from './admin-sections';
 import { ErrorNote, usePoll } from './admin-ui';
 import { DepositsPanel } from './deposits-panel';
@@ -77,6 +78,9 @@ export function AdminDashboard() {
       break;
     case 'deposits':
       body = <DepositsPanel onOpenPlayer={openPlayer} onChange={reload} />;
+      break;
+    case 'crypto':
+      body = <CryptoPanel onChange={reload} />;
       break;
     case 'sms':
       body = <SmsPanel onOpenPlayer={openPlayer} onChange={reload} />;

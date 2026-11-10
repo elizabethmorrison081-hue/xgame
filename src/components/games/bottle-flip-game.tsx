@@ -6,7 +6,7 @@ import { MarkShapes } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
 import { postJson, rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
-import { formatMoney, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
 import {
   BOTTLE,
@@ -51,9 +51,11 @@ type FlipResult = {
 };
 
 export function BottleFlipGame() {
-  const { profile, balance, setBalance, settings } = useApp();
+  const { profile, balance, setBalance, settings, money } = useApp();
   const limits = settings.gameLimits.bottle_flip;
-  const [stake, setStake] = useState(5);
+  const [picked, setStake] = useState<number | null>(null);
+  // Until the player sets one: a round amount in their currency, about 5 cedis.
+  const stake = picked ?? Math.min(limits.max, Math.max(limits.min, money.toGhs(money.nice(5))));
   const [body, setBody] = useState<Body>(STILL);
   const [phase, setPhase] = useState<Phase>('idle');
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -148,7 +150,7 @@ export function BottleFlipGame() {
     setOutcome({
       won,
       title: won === localWon ? title : won ? 'It landed upright!' : 'It fell over',
-      detail: won ? `Perfect flip. You won +${formatMoney(amount)} GHS` : won === localWon ? detail : '',
+      detail: won ? `Perfect flip. You won +${money.format(amount)}` : won === localWon ? detail : '',
       amount,
     });
     setPhase('result');
@@ -395,7 +397,7 @@ export function BottleFlipGame() {
         <div className="flex flex-col">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Balance</span>
           <span className="font-headline-md text-headline-md text-on-surface font-extrabold tabular-nums">
-            {balance === null ? '—' : formatMoney(balance)} <span className="font-label-md text-label-md text-primary">GHS</span>
+            {balance === null ? '—' : money.number(balance)} <span className="font-label-md text-label-md text-primary">{money.code}</span>
           </span>
         </div>
         <div className="flex items-center gap-space-md text-center">
@@ -460,7 +462,7 @@ export function BottleFlipGame() {
             >
               <div className="font-label-lg text-[16px] font-extrabold">{outcome.title}</div>
               <div className={`font-body-sm text-body-sm ${outcome.won ? '' : 'text-on-surface-variant'}`}>
-                {outcome.won ? outcome.detail : `You lost ${formatMoney(outcome.amount)} GHS. ${outcome.detail}`}
+                {outcome.won ? outcome.detail : `You lost ${money.format(outcome.amount)}. ${outcome.detail}`}
               </div>
             </div>
           )}
@@ -472,9 +474,9 @@ export function BottleFlipGame() {
         <div className="flex items-center gap-space-md">
           <StakeInput value={stake} onChange={setStake} quick={[2, 5, 10, 20]} min={limits.min} max={limits.max} disabled={busy} />
           <div className="flex-1 flex flex-col gap-1">
-            <Row label="Stake" value={`${formatMoney(stake)} GHS`} />
+            <Row label="Stake" value={money.format(stake)} />
             <Row label="Standing pays" value={`${showRate(payout)}x`} tone="text-primary" />
-            <Row label="Possible win" value={`${formatMoney(Math.round(stake * payout * 100) / 100)} GHS`} tone="text-primary" />
+            <Row label="Possible win" value={money.format(Math.round(stake * payout * 100) / 100)} tone="text-primary" />
             <Row label="Difficulty" value={tolerance.label} />
           </div>
         </div>

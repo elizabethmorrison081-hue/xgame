@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { useApp } from '@/components/app/app-provider';
+import { useApp, useMoney } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { ICON_NAMES, type IconName } from '@/components/icon-names';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
-import { formatMoney, num } from '@/lib/money';
+import type { Money } from '@/lib/currency';
+import { num } from '@/lib/money';
 import { useRemote } from '@/lib/use-remote';
 
 type Task = {
@@ -32,14 +33,14 @@ type RewardsState = {
 };
 
 const iconOf = (name: string): IconName => ((ICON_NAMES as readonly string[]).includes(name) ? (name as IconName) : 'task_alt');
-/** "2 GHS", "2.50 GHS". */
-const ghs = (value: number) => `${formatMoney(value).replace(/\.00$/, '')} GHS`;
+/** "2 GHS", "2.50 GHS" or "184 NGN": in the player's own currency. */
+const amount = (money: Money, value: number) => `${money.number(value).replace(/\.00$/, '')} ${money.code}`;
 
 const fetchRewards = () => rpc<RewardsState>('rewards_state');
 
 /** The Free Money screen: daily check-in streak, daily tasks and the promo code box. */
 export function DailyRewards() {
-  const { profile, setBalance } = useApp();
+  const { profile, setBalance, money } = useApp();
   const { data: state, error: loadError, reload: load } = useRemote(fetchRewards, Boolean(profile));
   const [busy, setBusy] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -59,7 +60,7 @@ export function DailyRewards() {
     try {
       const result = await rpc<{ day: number; reward: number; balance: number }>('claim_check_in');
       setBalance(num(result.balance));
-      showToast(`Day ${result.day} claimed: +${formatMoney(num(result.reward))} GHS`);
+      showToast(`Day ${result.day} claimed: +${money.format(num(result.reward))}`);
     } catch (error) {
       showToast(friendlyMessage(error));
     } finally {
@@ -73,7 +74,7 @@ export function DailyRewards() {
     try {
       const result = await rpc<{ reward: number; balance: number }>('claim_task', { p_task: task.id });
       setBalance(num(result.balance));
-      showToast(`Task done: +${formatMoney(num(result.reward))} GHS`);
+      showToast(`Task done: +${money.format(num(result.reward))}`);
     } catch (error) {
       showToast(friendlyMessage(error));
     } finally {
@@ -91,7 +92,7 @@ export function DailyRewards() {
       setBalance(num(result.balance));
       setCode('');
       setCodeError('');
-      showToast(`Code ${result.code} redeemed: +${formatMoney(num(result.reward))} GHS`);
+      showToast(`Code ${result.code} redeemed: +${money.format(num(result.reward))}`);
       load();
     } catch (error) {
       setCodeError(friendlyMessage(error));
@@ -185,7 +186,7 @@ export function DailyRewards() {
           ) : (
             <>
               {busy === 'check-in' && <Icon name="progress_activity" className="text-[20px] animate-spin" />}
-              {`Claim ${ghs(rewards[nextIndex] ?? 0)}`}
+              {`Claim ${amount(money, rewards[nextIndex] ?? 0)}`}
             </>
           )}
         </button>
@@ -250,6 +251,7 @@ export function DailyRewards() {
 }
 
 function TaskRow({ task, busy, onClaim }: { task: Task; busy: boolean; onClaim: () => void }) {
+  const money = useMoney();
   const complete = task.progress >= task.goal;
   const showProgress = task.available && !task.claimed && task.goal > 1;
   return (
@@ -258,7 +260,7 @@ function TaskRow({ task, busy, onClaim }: { task: Task; busy: boolean; onClaim: 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           <span className="font-label-lg text-label-lg text-on-surface font-semibold truncate">{task.title}</span>
-          <span className="font-label-md text-label-md text-primary font-bold shrink-0">+{ghs(num(task.reward))}</span>
+          <span className="font-label-md text-label-md text-primary font-bold shrink-0">+{amount(money, num(task.reward))}</span>
         </div>
         <p className="font-body-sm text-body-sm text-on-surface-variant truncate">
           {task.detail}

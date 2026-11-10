@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useApp } from '@/components/app/app-provider';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useApp, useMoney } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { NetworkLogo } from '@/components/payments/network-logo';
 import { QrCode } from '@/components/payments/qr-code';
@@ -11,6 +11,8 @@ import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
 import { formatMoney, num, parseTime, timeAgo } from '@/lib/money';
 import { countryName, flagEmoji } from '@/lib/phone';
+import { isUsdtNetwork } from '@/lib/usdt';
+import { AutoCryptoPanel, useAutoCrypto, type ChainTransfer } from './auto-crypto';
 
 type Mode = 'gh' | 'intl';
 type Method = 'mtn' | 'telecel' | 'at';
@@ -30,7 +32,7 @@ type Deposit = {
   pay_to: string | null;
   tx_reference: string | null;
   status: 'awaiting_payment' | 'pending' | 'completed' | 'rejected' | 'cancelled';
-  confirmed_via: 'sms' | 'admin' | null;
+  confirmed_via: 'sms' | 'admin' | 'chain' | null;
   admin_note: string | null;
   created_at: string;
 };
@@ -97,7 +99,7 @@ function ghanaLocal(e164: string | undefined) {
 }
 
 export function DepositFlow() {
-  const { profile, settings } = useApp();
+  const { profile, settings, money } = useApp();
   const { rows: deposits, upsert } = useOwnRows<Deposit>('deposits');
   const [mode, setMode] = useState<Mode | null>(null);
   const [methodChoice, setMethod] = useState<Method>('mtn');
@@ -125,9 +127,22 @@ export function DepositFlow() {
   const networksOn = settings.depositMethods.crypto
     ? (Object.keys(NETWORKS) as Network[]).filter((n) => settings.cryptoAddresses[n])
     : [];
+  // Automatic USDT: the player's own address on each network that is on (asked for only once
+  // the crypto screen is open); otherwise the shared address and a hash to type in.
+  const autoWanted = settings.depositMethods.crypto && (settings.cryptoAuto.networks.TRC20 || settings.cryptoAuto.networks.BEP20);
+  const onCredited = useCallback((t: ChainTransfer) => {
+    const ghs = t.amount_ghs === null ? null : num(t.amount_ghs);
+    setToast({ title: 'Deposit confirmed', body: ghs === null ? 'Your USDT is in your wallet.' : `${money.format(ghs)} is in your wallet.`, visible: true });
+  }, [money]);
+  const auto = useAutoCrypto(activeMode === 'intl' && autoWanted, onCredited);
+  const autoLoading = activeMode === 'intl' && autoWanted && auto.state === 'loading';
+  const autoNetworks = auto.state === 'ready' ? auto.networks.filter((n) => settings.cryptoAuto.networks[n]) : [];
+  const isAutoNetwork = (n: Network) => isUsdtNetwork(n) && autoNetworks.includes(n);
+  const cryptoNetworks = (Object.keys(NETWORKS) as Network[]).filter((n) => isAutoNetwork(n) || networksOn.includes(n));
   // Fall back to a network / method that is actually configured.
   const method = methodOn(methodChoice) ? methodChoice : (METHODS.find((m) => methodOn(m.id))?.id ?? methodChoice);
-  const network = settings.cryptoAddresses[networkChoice] ? networkChoice : (networksOn[0] ?? networkChoice);
+  const network = cryptoNetworks.includes(networkChoice) ? networkChoice : (cryptoNetworks[0] ?? networkChoice);
+  const autoNetwork = isUsdtNetwork(network) && isAutoNetwork(network) ? network : null;
   const address = settings.cryptoAddresses[network];
   // Prefilled with the player's own number until they type another.
   const phone = phoneInput ?? ghanaLocal(profile?.phone);
@@ -148,7 +163,7 @@ export function DepositFlow() {
   if (changed) {
     watch(changed);
     if (changed.status === 'completed') {
-      setToast({ title: 'Deposit confirmed', body: `${formatMoney(num(changed.amount))} GHS is in your wallet.`, visible: true });
+      setToast({ title: 'Deposit confirmed', body: `${money.format(num(changed.amount))} is in your wallet.`, visible: true });
     }
   }
 
@@ -202,7 +217,7 @@ export function DepositFlow() {
       upsert(deposit);
       setOpenDeposit(null);
       if (deposit.status === 'completed') {
-        showToast('Deposit confirmed', `${formatMoney(num(deposit.amount))} GHS is in your wallet.`);
+        showToast('Deposit confirmed', `${money.format(num(deposit.amount))} is in your wallet.`);
       } else {
         showToast('Payment submitted', 'It’s confirmed automatically when your payment arrives, usually within minutes.');
       }
@@ -244,7 +259,7 @@ export function DepositFlow() {
       upsert(deposit);
       setCryptoUsd('');
       setTxHash('');
-      showToast('Deposit submitted', `${formatMoney(num(deposit.amount))} GHS will be credited once the transfer is confirmed.`);
+      showToast('Deposit submitted', `${money.format(num(deposit.amount))} will be credited once the transfer is confirmed.`);
     } catch (err) {
       setError(friendlyMessage(err));
     } finally {
@@ -476,10 +491,21 @@ export function DepositFlow() {
             </div>
           </div>
 
-          {networksOn.length === 0 ? (
-            <Unavailable text="Crypto deposits are being set up. Please check back soon." />
+          {autoLoading ? (
+            <div className="h-80 rounded-lg bg-surface-container animate-pulse" aria-label="Loading your deposit address" />
+          ) : cryptoNetworks.length === 0 ? (
+            auto.state === 'error' ? (
+              <div className="bg-surface-container p-space-lg flex flex-col items-center gap-space-xs text-center shadow-md rounded">
+                <p className="font-body-md text-body-md text-on-surface-variant">{auto.error}</p>
+                <button type="button" onClick={auto.retry} className="font-label-lg text-label-lg text-primary font-bold">
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <Unavailable text="Crypto deposits are being set up. Please check back soon." />
+            )
           ) : (
-            <form onSubmit={submitCrypto} className="bg-surface-container p-space-md space-y-space-md shadow-lg">
+            <form onSubmit={autoNetwork ? (e) => e.preventDefault() : submitCrypto} className="bg-surface-container p-space-md space-y-space-md shadow-lg">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-space-xs">
                   <div className="w-7 h-7 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center">
@@ -488,7 +514,7 @@ export function DepositFlow() {
                   <span className="font-headline-md text-headline-md text-on-surface">Crypto Gateway</span>
                 </div>
                 <span className="font-label-sm text-label-sm bg-surface-container-highest text-secondary px-2.5 py-1 rounded-full uppercase">
-                  Step 1: Send
+                  {autoNetwork ? 'Automatic' : 'Step 1: Send'}
                 </span>
               </div>
 
@@ -508,7 +534,7 @@ export function DepositFlow() {
                     onChange={(e) => setNetwork(e.target.value as Network)}
                     className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
                   >
-                    {networksOn.map((key) => (
+                    {cryptoNetworks.map((key) => (
                       <option key={key} value={key}>
                         {NETWORKS[key].label}
                       </option>
@@ -517,73 +543,86 @@ export function DepositFlow() {
                 </div>
               </div>
 
-              <div className="bg-surface-container-lowest p-space-md flex flex-col items-center justify-center space-y-space-sm shadow-inner">
-                <div className="w-40 h-40 bg-white p-1 rounded-xl flex items-center justify-center shadow-md">
-                  <QrCode value={address} className="w-full h-full" />
-                </div>
-                <div className="text-center">
-                  <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">
-                    {NETWORKS[network].asset} Deposit Address
-                  </span>
-                  <p className="font-label-md text-label-md text-on-surface font-mono break-all mt-1 px-4 text-center">{address}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => copy(address, 'address')}
-                  className="w-full py-3 rounded-full bg-secondary-container text-on-secondary-container font-label-lg text-label-lg flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md"
-                >
-                  <Icon name="content_copy" className="text-[18px]" />
-                  <span>{copied === 'address' ? 'Copied to Clipboard!' : 'Copy Address'}</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 px-1">
-                <Icon name="warning" className="text-[18px] text-tertiary" />
-                <span className="font-body-sm text-body-sm text-on-surface-variant">
-                  Send only {NETWORKS[network].asset} on {network}. Minimum deposit: {settings.cryptoDepositMinUsd} USD.
-                </span>
-              </div>
-
-              <div className="pt-space-xs space-y-space-sm">
-                <span className="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Step 2: Tell us what you sent</span>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Amount sent (USD value)</span>
-                  <div className="flex items-center rounded-full bg-surface-container-highest px-space-md h-12 shadow-inner">
-                    <span className="font-headline-md text-headline-md text-on-surface-variant mr-2">$</span>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      value={cryptoUsd}
-                      onChange={(e) => setCryptoUsd(e.target.value)}
-                      placeholder={String(settings.cryptoDepositMinUsd)}
-                      className="w-full bg-transparent outline-none font-headline-md text-headline-md text-on-surface"
-                    />
-                    <span className="shrink-0 font-label-sm text-label-sm text-primary">
-                      ≈ {formatMoney((parseFloat(cryptoUsd) || 0) * settings.fxGhsPerUsd)} GHS
-                    </span>
+              {autoNetwork ? (
+                <AutoCryptoPanel
+                  network={autoNetwork}
+                  auto={auto}
+                  minUsd={settings.cryptoDepositMinUsd}
+                  fx={settings.fxGhsPerUsd}
+                  copied={copied}
+                  onCopy={copy}
+                />
+              ) : (
+                <>
+                <div className="bg-surface-container-lowest p-space-md flex flex-col items-center justify-center space-y-space-sm shadow-inner">
+                  <div className="w-40 h-40 bg-white p-1 rounded-xl flex items-center justify-center shadow-md">
+                    <QrCode value={address} className="w-full h-full" />
                   </div>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Transaction hash</span>
-                  <input
-                    type="text"
-                    value={txHash}
-                    onChange={(e) => setTxHash(e.target.value)}
-                    placeholder="Paste the transaction ID from your wallet"
-                    spellCheck={false}
-                    className="h-12 rounded-full bg-surface-container-highest px-space-md shadow-inner outline-none font-body-sm text-body-sm font-mono text-on-surface placeholder:text-on-surface-variant/50"
-                  />
-                </label>
-                {error && <ErrorNote message={error} />}
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full py-3 rounded-full bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(163,230,53,0.35)] active:scale-95 transition-all disabled:opacity-70"
-                >
-                  <Icon name={busy ? 'progress_activity' : 'task_alt'} className={`text-[18px]${busy ? ' animate-spin' : ''}`} />
-                  I&apos;ve Sent It
-                </button>
-              </div>
+                  <div className="text-center">
+                    <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider block">
+                      {NETWORKS[network].asset} Deposit Address
+                    </span>
+                    <p className="font-label-md text-label-md text-on-surface font-mono break-all mt-1 px-4 text-center">{address}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copy(address, 'address')}
+                    className="w-full py-3 rounded-full bg-secondary-container text-on-secondary-container font-label-lg text-label-lg flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md"
+                  >
+                    <Icon name="content_copy" className="text-[18px]" />
+                    <span>{copied === 'address' ? 'Copied to Clipboard!' : 'Copy Address'}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 px-1">
+                  <Icon name="warning" className="text-[18px] text-tertiary" />
+                  <span className="font-body-sm text-body-sm text-on-surface-variant">
+                    Send only {NETWORKS[network].asset} on {network}. Minimum deposit: {settings.cryptoDepositMinUsd} USD.
+                  </span>
+                </div>
+
+                <div className="pt-space-xs space-y-space-sm">
+                  <span className="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Step 2: Tell us what you sent</span>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Amount sent (USD value)</span>
+                    <div className="flex items-center rounded-full bg-surface-container-highest px-space-md h-12 shadow-inner">
+                      <span className="font-headline-md text-headline-md text-on-surface-variant mr-2">$</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={cryptoUsd}
+                        onChange={(e) => setCryptoUsd(e.target.value)}
+                        placeholder={String(settings.cryptoDepositMinUsd)}
+                        className="w-full bg-transparent outline-none font-headline-md text-headline-md text-on-surface"
+                      />
+                      <span className="shrink-0 font-label-sm text-label-sm text-primary">
+                        ≈ {money.format((parseFloat(cryptoUsd) || 0) * settings.fxGhsPerUsd)}
+                      </span>
+                    </div>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Transaction hash</span>
+                    <input
+                      type="text"
+                      value={txHash}
+                      onChange={(e) => setTxHash(e.target.value)}
+                      placeholder="Paste the transaction ID from your wallet"
+                      spellCheck={false}
+                      className="h-12 rounded-full bg-surface-container-highest px-space-md shadow-inner outline-none font-body-sm text-body-sm font-mono text-on-surface placeholder:text-on-surface-variant/50"
+                    />
+                  </label>
+                  {error && <ErrorNote message={error} />}
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-3 rounded-full bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(163,230,53,0.35)] active:scale-95 transition-all disabled:opacity-70"
+                  >
+                    <Icon name={busy ? 'progress_activity' : 'task_alt'} className={`text-[18px]${busy ? ' animate-spin' : ''}`} />
+                    I&apos;ve Sent It
+                  </button>
+                </div>
+                </>
+              )}
             </form>
           )}
         </div>
@@ -725,6 +764,7 @@ function CopyRow({ label, value, copied, onCopy }: { label: string; value: strin
 }
 
 function RecentDeposits({ deposits, onContinue }: { deposits: Deposit[] | null; onContinue: (d: Deposit) => void }) {
+  const money = useMoney();
   if (!deposits?.length) return null;
   return (
     <div className="rounded-lg bg-surface-container overflow-hidden shadow-lg">
@@ -743,11 +783,11 @@ function RecentDeposits({ deposits, onContinue }: { deposits: Deposit[] | null; 
               <NetworkLogo network={d.method} className="w-8 h-8" />
             )}
             <div className="flex flex-col min-w-0">
-              <span className="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums">{formatMoney(num(d.amount))} GHS</span>
+              <span className="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums">{money.format(num(d.amount))}</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
                 {d.method === 'crypto' ? `${d.network} · $${formatMoney(num(d.usd_amount))}` : METHODS.find((m) => m.id === d.method)?.name} ·{' '}
                 {d.pay_code ?? d.reference} · {timeAgo(parseTime(d.created_at))}
-                {d.status === 'completed' && d.confirmed_via === 'sms' ? ' · confirmed automatically' : ''}
+                {d.status === 'completed' && (d.confirmed_via === 'sms' || d.confirmed_via === 'chain') ? ' · confirmed automatically' : ''}
               </span>
               {d.status === 'rejected' && d.admin_note && (
                 <span className="font-body-sm text-body-sm text-error truncate">{d.admin_note}</span>

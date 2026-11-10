@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { useApp } from '@/components/app/app-provider';
+import type { Money } from '@/lib/currency';
 import { rpc } from '@/lib/api';
 import { GAME_NAMES } from '@/lib/games';
-import { formatWhole, num, parseTime, timeAgo } from '@/lib/money';
+import { num, parseTime, timeAgo } from '@/lib/money';
 
 type FeedItem = {
   name: string;
@@ -18,13 +19,13 @@ type FeedItem = {
 
 type TickerEvent = { key: string; name: string; action: string; tone: string; detail: string };
 
-function toEvent(item: FeedItem, i: number): TickerEvent {
+function toEvent(item: FeedItem, i: number, money: Money): TickerEvent {
   const ago = timeAgo(parseTime(item.at));
   if (item.kind === 'stake') {
     return {
       key: `${i}-${item.at}`,
       name: item.name,
-      action: `invested ${formatWhole(num(item.amount))} GHS`,
+      action: `invested ${money.whole(num(item.amount))} ${money.code}`,
       tone: 'text-secondary',
       detail: `in ${item.pool ?? 'a plan'}`,
     };
@@ -34,7 +35,7 @@ function toEvent(item: FeedItem, i: number): TickerEvent {
   return {
     key: `${i}-${item.at}`,
     name: item.name,
-    action: multiplier >= 5 ? `hit ${multiplier.toFixed(2)}x` : `won ${formatWhole(num(item.amount))} GHS`,
+    action: multiplier >= 5 ? `hit ${multiplier.toFixed(2)}x` : `won ${money.whole(num(item.amount))} ${money.code}`,
     tone: 'text-primary',
     detail: `in ${game} ${ago}`,
   };
@@ -46,8 +47,8 @@ function toEvent(item: FeedItem, i: number): TickerEvent {
  * and the row shifts by -offset * 20px.
  */
 export function LiveTicker() {
-  const { profile } = useApp();
-  const [events, setEvents] = useState<TickerEvent[] | null>(null);
+  const { profile, money } = useApp();
+  const [items, setItems] = useState<FeedItem[] | null>(null);
   const [ticks, setTicks] = useState(0);
 
   useEffect(() => {
@@ -55,8 +56,8 @@ export function LiveTicker() {
     let alive = true;
     const load = () =>
       rpc<FeedItem[]>('activity_feed', { p_limit: 12 })
-        .then((items) => alive && setEvents((items ?? []).map(toEvent)))
-        .catch(() => alive && setEvents((current) => current ?? []));
+        .then((rows) => alive && setItems(rows ?? []))
+        .catch(() => alive && setItems((current) => current ?? []));
     void load();
     const id = setInterval(load, 30_000);
     return () => {
@@ -70,6 +71,8 @@ export function LiveTicker() {
     return () => clearInterval(id);
   }, []);
 
+  // In the player's own currency, so worked out as it is shown.
+  const events = items?.map((item, i) => toEvent(item, i, money)) ?? null;
   if (!events?.length) {
     return (
       <div className="relative w-full overflow-hidden h-5 font-body-sm text-body-sm text-on-surface-variant whitespace-nowrap truncate">

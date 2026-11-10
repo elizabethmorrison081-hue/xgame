@@ -5,7 +5,7 @@ import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
-import { formatMoney, num } from '@/lib/money';
+import { num } from '@/lib/money';
 import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
 import { RED_OR_BLACK, RED_OR_BLACK_MUSIC, RED_OR_BLACK_PRELOAD } from './game-sounds';
 import { CardBack, PlayingCard, cardFromCode, isRed, type Card } from './playing-card';
@@ -38,10 +38,12 @@ const FLIP_MS = 750;
 const colorOf = (card: Card): Color => (isRed(card.suit) ? 'red' : 'black');
 
 export function RedOrBlackGame() {
-  const { profile, balance, setBalance, settings } = useApp();
+  const { profile, balance, setBalance, settings, money } = useApp();
   const limits = settings.gameLimits.red_or_black;
 
-  const [stake, setStake] = useState(10);
+  const [picked, setStake] = useState<number | null>(null);
+  // Until the player sets one: a round amount in their currency, about 10 cedis.
+  const stake = picked ?? Math.min(limits.max, Math.max(limits.min, money.toGhs(money.nice(10))));
   const [phase, setPhase] = useState<Phase>('ready');
   const [current, setCurrent] = useState<Card | null>(null);
   const [faceUp, setFaceUp] = useState(false);
@@ -165,7 +167,7 @@ export function RedOrBlackGame() {
         <div className="flex flex-col">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Balance</span>
           <span className="font-headline-md text-headline-md text-on-surface font-extrabold tabular-nums">
-            {balance === null ? '—' : formatMoney(balance)} <span className="font-label-md text-label-md text-primary">GHS</span>
+            {balance === null ? '—' : money.number(balance)} <span className="font-label-md text-label-md text-primary">{money.code}</span>
           </span>
         </div>
         <div className="flex items-center gap-space-md text-center">
@@ -257,8 +259,8 @@ export function RedOrBlackGame() {
               ? 'Revealing the card…'
               : outcome
                 ? outcome.won
-                  ? `${outcome.pick === 'red' ? 'Red' : 'Black'} it is! You won +${formatMoney(outcome.amount)} GHS`
-                  : `It was ${outcome.pick === 'red' ? 'black' : 'red'}. You lost ${formatMoney(outcome.amount)} GHS`
+                  ? `${outcome.pick === 'red' ? 'Red' : 'Black'} it is! You won +${money.format(outcome.amount)}`
+                  : `It was ${outcome.pick === 'red' ? 'black' : 'red'}. You lost ${money.format(outcome.amount)}`
                 : 'Predict the colour of the next card'}
           </div>
         </div>
@@ -271,7 +273,7 @@ export function RedOrBlackGame() {
           <div className="flex-1 flex flex-col gap-1">
             <div className="flex items-center justify-between font-label-md text-label-md">
               <span className="text-on-surface-variant">Stake</span>
-              <span className="text-on-surface font-bold tabular-nums">{formatMoney(stake)} GHS</span>
+              <span className="text-on-surface font-bold tabular-nums">{money.format(stake)}</span>
             </div>
             <div className="flex items-center justify-between font-label-md text-label-md">
               <span className="text-on-surface-variant">Pays</span>
@@ -279,7 +281,7 @@ export function RedOrBlackGame() {
             </div>
             <div className="flex items-center justify-between font-label-md text-label-md">
               <span className="text-on-surface-variant">Possible win</span>
-              <span className="text-primary font-bold tabular-nums">{formatMoney(Math.round(stake * rate * 100) / 100)} GHS</span>
+              <span className="text-primary font-bold tabular-nums">{money.format(Math.round(stake * rate * 100) / 100)}</span>
             </div>
           </div>
         </div>
