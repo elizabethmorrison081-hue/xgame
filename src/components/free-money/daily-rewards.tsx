@@ -4,10 +4,14 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useApp, useMoney } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
+import { stepsOfOne } from '@/components/festive/festive';
+import { Snowflake } from '@/components/festive/snowfall';
 import { ICON_NAMES, type IconName } from '@/components/icon-names';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
 import type { Money } from '@/lib/currency';
+import { useFestive } from '@/lib/festive';
+import { useLive } from '@/lib/live';
 import { num } from '@/lib/money';
 import { useRemote } from '@/lib/use-remote';
 
@@ -41,7 +45,11 @@ const fetchRewards = () => rpc<RewardsState>('rewards_state');
 /** The Free Money screen: daily check-in streak, daily tasks and the promo code box. */
 export function DailyRewards() {
   const { profile, setBalance, money } = useApp();
+  const festive = useFestive();
   const { data: state, error: loadError, reload: load } = useRemote(fetchRewards, Boolean(profile));
+  // Tasks an admin added or changed, the check-in rewards (a setting), and the player's own
+  // deposits and account, which some tasks count.
+  useLive(['tasks', 'settings', 'me'], load);
   const [busy, setBusy] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
@@ -88,7 +96,11 @@ export function DailyRewards() {
     if (!normalized) return;
     setBusy('promo');
     try {
-      const result = await rpc<{ code: string; reward: number; balance: number }>('redeem_promo', { p_code: normalized });
+      const result = await rpc<{ ok?: boolean; error?: string; code: string; reward: number; balance: number }>('redeem_promo', {
+        p_code: normalized,
+      });
+      // A code that doesn't work comes back as { ok: false, error } (the attempt is counted), not as a failure.
+      if (result.ok === false) return setCodeError(friendlyMessage(result.error || 'invalid_code'));
       setBalance(num(result.balance));
       setCode('');
       setCodeError('');
@@ -129,9 +141,12 @@ export function DailyRewards() {
       <section className="rounded-lg bg-surface-container p-space-md flex flex-col gap-space-md">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Daily check-in</h2>
+            <h2 className="font-label-lg text-label-lg text-on-surface font-bold flex items-center gap-1.5">
+              {festive && <Snowflake className="w-4 h-4 text-[#E74C3C]" />}
+              {festive ? 'Christmas Daily Reward' : 'Daily check-in'}
+            </h2>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              {daysDone} of {days} days · miss a day and it starts again
+              {daysDone} of {days} days{festive && stepsOfOne(rewards) ? ' · +1 more every day' : ''} · miss a day and it starts again
             </p>
           </div>
           {streak > 0 && (

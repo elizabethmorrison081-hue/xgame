@@ -1,12 +1,15 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { Icon } from '@/components/icon';
 import { StatusPill } from '@/components/payments/status-pill';
 import { num } from '@/lib/money';
+import { SECTIONS } from './admin-sections';
 import {
   ago,
   BTN_DANGER,
   BTN_PRIMARY,
+  BTN_QUIET,
   Card,
   Chip,
   Detail,
@@ -21,10 +24,11 @@ import {
   PlayerLink,
   SearchBox,
   useAction,
+  useConfirm,
   useLoad,
-  usePoll,
   when,
 } from './admin-ui';
+import { wholeIn } from './ops-format';
 
 export type AdminDeposit = {
   id: string;
@@ -62,8 +66,12 @@ const RULES: Record<string, string> = {
 export function DepositsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id: string) => void; onChange: () => void }) {
   const [status, setStatus] = useState<Status>('open');
   const [search, setSearch] = useState('');
-  const { data, error, reload } = useLoad<AdminDeposit[]>('admin_deposits', { p_status: status, p_search: search || null, p_limit: 100 });
-  usePoll(reload);
+  const { data, error, reload } = useLoad<AdminDeposit[]>(
+    'admin_deposits',
+    { p_status: status, p_search: search || null, p_limit: 100 },
+    true,
+    { live: SECTIONS.deposits.live },
+  );
   const done = useCallback(() => {
     reload();
     onChange();
@@ -92,12 +100,88 @@ export function DepositsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id: s
         data.map((d) => <DepositCard key={d.id} deposit={d} action={action} onOpenPlayer={onOpenPlayer} />)
       )}
       {status === 'open' && (
-        <p className="font-body-sm text-body-sm text-on-surface-variant/70 text-center">
-          MoMo deposits confirm themselves when the payment SMS arrives. Approve by hand only after checking the money is in
-          your merchant account; approving credits the player at once.
-        </p>
+        <>
+          <p className="font-body-sm text-body-sm text-on-surface-variant/70 text-center">
+            MoMo deposits confirm themselves when the payment SMS arrives. Approve by hand only after checking the money is in
+            your merchant account; approving credits the player at once.
+          </p>
+          <StaleCleanup onDone={done} />
+        </>
       )}
     </div>
+  );
+}
+
+const HOURS_MIN = 1;
+const HOURS_MAX = 720;
+
+/** Cancels deposit requests nobody paid, so the open list only shows what may still arrive. */
+function StaleCleanup({ onDone }: { onDone: () => void }) {
+  const confirm = useConfirm();
+  const action = useAction(onDone);
+  const [hours, setHours] = useState('24');
+  const [message, setMessage] = useState('');
+  const n = wholeIn(hours, HOURS_MIN, HOURS_MAX);
+
+  const run = async () => {
+    if (n === null) return;
+    setMessage('');
+    const ok = await confirm({
+      title: `Cancel unpaid requests older than ${n} ${n === 1 ? 'hour' : 'hours'}?`,
+      body: 'Deposit requests still waiting for payment after this long are cancelled. If a player pays one of them anyway, the payment SMS shows under Payment SMS for you to check.',
+      confirmLabel: 'Cancel requests',
+      danger: true,
+    });
+    if (!ok) return;
+    // Newer databases never cancel a request that can still be paid by SMS: `hours` is what they used.
+    const r = await action.run<{ cancelled: number; hours?: number }>('stale', 'admin_cancel_stale_deposits', { p_hours: n });
+    if (r) {
+      const c = num(r.cancelled);
+      const used = num(r.hours, n);
+      const cancelled = c > 0 ? `Cancelled ${c} unpaid ${c === 1 ? 'request' : 'requests'}` : '';
+      setMessage(
+        used > n
+          ? `${cancelled ? `${cancelled} older than ${used} hours` : `Nothing older than ${used} hours was waiting`}. Newer requests can still be paid and confirmed by SMS, so they were kept.`
+          : `${cancelled || 'Nothing that old was waiting'}.`,
+      );
+    }
+  };
+
+  return (
+    <Card>
+      <h3 className="flex items-center gap-1.5 font-label-lg text-label-lg text-on-surface font-bold">
+        <Icon name="event_busy" className="text-[18px] text-on-surface-variant" />
+        Clean up unpaid requests
+      </h3>
+      <p className="font-body-sm text-body-sm text-on-surface-variant">Cancel requests that are still waiting for payment after some time.</p>
+      <div className="flex flex-wrap items-end gap-space-xs">
+        <label className="flex flex-col gap-1 w-32">
+          <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Older than (hours)</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={HOURS_MIN}
+            max={HOURS_MAX}
+            step={1}
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+            aria-invalid={n === null}
+            className={`${INPUT}${n === null ? ' ring-1 ring-error/70' : ''}`}
+          />
+        </label>
+        <button type="button" disabled={n === null || action.busy !== null} onClick={() => void run()} className={BTN_QUIET}>
+          {action.busy ? <Icon name="progress_activity" className="text-[16px] animate-spin" /> : <Icon name="cancel" className="text-[16px]" />}
+          Cancel unpaid requests
+        </button>
+      </div>
+      {n === null && <p className="font-body-sm text-body-sm text-error">Use a whole number of hours from 1 to 720 (30 days).</p>}
+      <ErrorNote message={action.error} />
+      {message && (
+        <p role="status" className="font-body-sm text-body-sm text-primary">
+          {message}
+        </p>
+      )}
+    </Card>
   );
 }
 
@@ -110,6 +194,7 @@ function DepositCard({
   action: ReturnType<typeof useAction>;
   onOpenPlayer: (id: string) => void;
 }) {
+  const confirm = useConfirm();
   const [amount, setAmount] = useState(String(num(d.amount)));
   const [note, setNote] = useState('');
   const open = d.status === 'awaiting_payment' || d.status === 'pending';
@@ -166,10 +251,17 @@ function DepositCard({
           <button
             type="button"
             disabled={busy || !(parseFloat(amount) > 0)}
-            onClick={() => {
-              if (window.confirm(`Credit ${ghs(parseFloat(amount))} to ${d.player}?`)) {
-                void action.run(d.id, 'admin_review_deposit', { p_deposit: d.id, p_approve: true, p_amount: parseFloat(amount) });
-              }
+            onClick={async () => {
+              const value = parseFloat(amount);
+              const ok = await confirm({
+                title: `Credit ${ghs(value)} to ${d.player}?`,
+                body:
+                  value !== num(d.amount)
+                    ? `They asked to deposit ${ghs(d.amount)}. Only credit what is in your merchant account.`
+                    : 'Only once the money is in your merchant account: the player can spend it at once.',
+                confirmLabel: 'Approve & credit',
+              });
+              if (ok) void action.run(d.id, 'admin_review_deposit', { p_deposit: d.id, p_approve: true, p_amount: value });
             }}
             className={BTN_PRIMARY}
           >
@@ -179,7 +271,15 @@ function DepositCard({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void action.run(d.id, 'admin_review_deposit', { p_deposit: d.id, p_approve: false, p_note: note })}
+            onClick={async () => {
+              const ok = await confirm({
+                title: 'Reject this deposit?',
+                body: `Nothing is credited to ${d.player}.${note.trim() ? ` They see: "${note.trim()}"` : ''}`,
+                confirmLabel: 'Reject',
+                danger: true,
+              });
+              if (ok) void action.run(d.id, 'admin_review_deposit', { p_deposit: d.id, p_approve: false, p_note: note });
+            }}
             className={BTN_DANGER}
           >
             Reject

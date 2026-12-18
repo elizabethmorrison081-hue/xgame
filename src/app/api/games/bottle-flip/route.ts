@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { DIFFICULTY, isDifficulty, launchBody, simulateFlight, type Difficulty } from '@/components/games/bottle-physics';
-import { dbErrorCode, isMissingSchema, json, readJson } from '@/lib/server/http';
+import { crossSite, dbErrorCode, isMissingSchema, json, readJson } from '@/lib/server/http';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
 
@@ -26,6 +26,7 @@ async function difficulty(admin: AdminClient): Promise<Difficulty> {
  * are settled in the database.
  */
 export async function POST(request: NextRequest) {
+  if (crossSite(request)) return json({ ok: false, reason: 'forbidden' }, 403);
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
   const { data } = await supabase.auth.getClaims();

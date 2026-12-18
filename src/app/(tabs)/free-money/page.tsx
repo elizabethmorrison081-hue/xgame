@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ChristmasBanner } from '@/components/festive/festive';
+import { Snowfall } from '@/components/festive/snowfall';
 import { DailyRewards } from '@/components/free-money/daily-rewards';
 import { Icon } from '@/components/icon';
 
@@ -9,13 +11,16 @@ export const metadata: Metadata = {
 
 export default function FreeMoneyPage() {
   return (
-    <div className="flex flex-col w-full px-space-md pt-space-sm pb-space-md gap-space-md">
-      <div>
+    <div className="relative flex flex-col w-full px-space-md pt-space-sm pb-space-md gap-space-md">
+      <Snowfall />
+      <div className="relative">
         <h1 className="font-headline-lg text-headline-lg text-on-surface font-extrabold tracking-tight">Free Money</h1>
         <p className="font-body-sm text-body-sm text-on-surface-variant">
           Check in every day, finish quick tasks and redeem promo codes.
         </p>
       </div>
+
+      <ChristmasBanner />
 
       <DailyRewards />
 

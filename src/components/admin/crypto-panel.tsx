@@ -4,9 +4,31 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/icon';
 import { getJson, postJson, rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
+import { useLive, type LiveTopic } from '@/lib/live';
 import { formatMoney, num } from '@/lib/money';
 import { addressLink, gasText, hourText, NETWORK_NAMES, shortHash, txLink, USDT_NETWORKS, type UsdtNetwork } from '@/lib/usdt';
-import { ago, BTN_PRIMARY, BTN_QUIET, Card, Chip, CopyButton, Detail, ErrorNote, Field, INPUT, Loading, Stat, Toggle, when } from './admin-ui';
+import { SECTIONS } from './admin-sections';
+import {
+  ago,
+  BTN_PRIMARY,
+  BTN_QUIET,
+  Card,
+  Chip,
+  CopyButton,
+  Detail,
+  ErrorNote,
+  Field,
+  INPUT,
+  LiveSavedNote,
+  Loading,
+  Stat,
+  Toggle,
+  useConfirm,
+  usePoll,
+  when,
+} from './admin-ui';
+import { StaleNote, useFormSync, type FormSync } from './ops-form-sync';
+import { CRON_SECRET_MIN, cronSecretProblem } from './settings-rules';
 
 type Raw = Record<string, unknown>;
 const obj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
@@ -19,13 +41,16 @@ type Server =
   | { configured: false; missing: string[] }
   | {
       configured: true;
-      cron_secret: boolean;
+      /** CRYPTO_CRON_SECRET on the server: set, missing, or set but shorter than 32 (refused). */
+      cron_secret: boolean | 'too_short';
       /** ok, invalid (TronGrid refuses it), unreachable (couldn't check), missing. */
       trongrid: 'ok' | 'invalid' | 'unreachable' | 'missing';
       limits: { max_payout: string; daily_payout: string; hot_target: string };
       wallets: Partial<Record<UsdtNetwork, Wallet>>;
     };
 type Reply = { ok: true; overview: Raw; server: Server; /** When the browser got it (epoch ms). */ loadedAt?: number };
+
+const LIVE: readonly LiveTopic[] = SECTIONS.crypto.live ?? [];
 
 const ENV_HELP: Record<string, string> = {
   CRYPTO_MNEMONIC: 'the 24-word deposit seed (from npm run crypto:setup)',
@@ -58,6 +83,14 @@ export function CryptoPanel({ onChange }: { onChange: () => void }) {
     };
   }, [version]);
 
+  // The page asks the chains for wallet balances, so live changes reload it at most every few
+  // seconds; and every minute in case a change was missed.
+  useLive(LIVE, reload, 3000);
+  usePoll(reload, 60_000);
+  const { formFor, done } = useFormSync();
+  // Kept here: the form starts again from the saved values right after a save.
+  const [payoutSaved, setPayoutSaved] = useState(false);
+
   const changed = useCallback(() => {
     reload();
     onChange();
@@ -84,6 +117,8 @@ export function CryptoPanel({ onChange }: { onChange: () => void }) {
   const tick = obj(overview.tick);
   const result = obj(tick.last_result);
   const keysChanged = result.error === 'keys_changed';
+  const auto = obj(settings.auto);
+  const payout = formFor('payouts', { hour: auto.payout_hour, fee: auto.network_fee, rules: settings.rules });
 
   return (
     <div className="flex flex-col gap-space-sm">
@@ -101,7 +136,19 @@ export function CryptoPanel({ onChange }: { onChange: () => void }) {
       {USDT_NETWORKS.map((n) => (
         <NetworkCard key={n} network={n} overview={overview} server={server} onChanged={changed} />
       ))}
-      <PayoutSettings settings={settings} server={server} onChanged={changed} />
+      <PayoutSettings
+        key={payout.key}
+        settings={settings}
+        server={server}
+        sync={payout.sync}
+        saved={payoutSaved}
+        onChanged={() => {
+          done('payouts');
+          setPayoutSaved(true);
+          setTimeout(() => setPayoutSaved(false), 2500);
+          changed();
+        }}
+      />
       <Activity overview={overview} />
       <button type="button" onClick={reload} className={`${BTN_QUIET} self-center`}>
         <Icon name="refresh" className="text-[18px]" />
@@ -194,8 +241,11 @@ function Scheduler({ settings, tick, server, onChanged }: { settings: Raw; tick:
   }
 
   const cleanUrl = url.trim().replace(/\/+$/, '');
+  const secretProblem = secret.trim() ? cronSecretProblem(secret) : '';
   // A new secret saves both; with the saved secret and address, it only schedules again.
-  const canSave = secret.trim().length >= 24 || (Boolean(settings.cron_secret_set) && savedUrl !== '' && cleanUrl === savedUrl);
+  const canSave = secret.trim()
+    ? !secretProblem
+    : Boolean(settings.cron_secret_set) && savedUrl !== '' && cleanUrl === savedUrl;
   const save = () =>
     act('save', async () => {
       if (secret.trim()) {
@@ -222,14 +272,26 @@ function Scheduler({ settings, tick, server, onChanged }: { settings: Raw; tick:
         hint={
           settings.cron_secret_set
             ? 'Saved. Type it again only to change it: the same value as CRYPTO_CRON_SECRET on the server.'
-            : 'The same value as CRYPTO_CRON_SECRET on the server (24 or more letters, digits, - or _).'
+            : `The same value as CRYPTO_CRON_SECRET on the server (${CRON_SECRET_MIN} or more letters, digits, - or _).`
         }
       >
-        <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} className={INPUT} autoComplete="off" />
+        <input
+          type="password"
+          value={secret}
+          onChange={(e) => setSecret(e.target.value)}
+          aria-invalid={secretProblem !== ''}
+          className={`${INPUT}${secretProblem ? ' ring-1 ring-error/70' : ''}`}
+          autoComplete="off"
+        />
       </Field>
-      {server.configured && !server.cron_secret && (
+      {secretProblem && <p className="font-body-sm text-body-sm text-error -mt-1">Scheduler secret: {secretProblem}</p>}
+      {server.configured && server.cron_secret === 'too_short' ? (
+        <ErrorNote
+          message={`CRYPTO_CRON_SECRET on the server is shorter than ${CRON_SECRET_MIN} characters, so the server refuses the scheduler's calls. Set a longer one where the app is hosted, redeploy, and save the same value here.`}
+        />
+      ) : server.configured && !server.cron_secret ? (
         <ErrorNote message="CRYPTO_CRON_SECRET is not set on the server, so it refuses the scheduler's calls." />
-      )}
+      ) : null}
       <div className="grid grid-cols-2 gap-space-xs">
         <button type="button" disabled={busy !== '' || !canSave} onClick={() => void save()} className={BTN_PRIMARY}>
           {busy === 'save' ? '…' : 'Save & schedule'}
@@ -289,13 +351,28 @@ function NetworkCard({ network, overview, server, onChanged }: { network: UsdtNe
   const wallet = server.configured ? server.wallets[network] : undefined;
   const queued = obj(stats.queued);
   const paidToday = obj(stats.paid_today);
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const gas = network === 'TRC20' ? 'TRX' : 'BNB';
 
   async function toggle(next: boolean) {
     if (next && !server.configured) return setError('Set the server keys first (see Setup).');
-    if (next && !window.confirm(`Turn on automatic USDT on ${NETWORK_NAMES[network]}? Players then get their own deposit address, and USDT withdrawals you approve are paid from the payout wallet.`)) return;
+    const ok = await confirm(
+      next
+        ? {
+            title: `Turn on automatic USDT on ${NETWORK_NAMES[network]}?`,
+            body: 'Players then get their own deposit address, and USDT withdrawals you approve are paid from the payout wallet.',
+            confirmLabel: 'Turn on',
+          }
+        : {
+            title: `Turn off automatic USDT on ${NETWORK_NAMES[network]}?`,
+            body: 'Players go back to the manual crypto deposit, and approved USDT payouts on this network wait until you turn it on again or pay them by hand.',
+            confirmLabel: 'Turn off',
+            danger: true,
+          },
+    );
+    if (!ok) return;
     setBusy(true);
     setError('');
     try {
@@ -378,7 +455,22 @@ function AddressRow({ network, address }: { network: UsdtNetwork; address: strin
   );
 }
 
-function PayoutSettings({ settings, server, onChanged }: { settings: Raw; server: Server; onChanged: () => void }) {
+/** Whether a typed number is within limits (the same as the server's check). */
+const within = (v: number, min: number, max: number) => Number.isFinite(v) && v >= min && v <= max;
+
+function PayoutSettings({
+  settings,
+  server,
+  sync,
+  saved,
+  onChanged,
+}: {
+  settings: Raw;
+  server: Server;
+  sync: FormSync;
+  saved: boolean;
+  onChanged: () => void;
+}) {
   const auto = obj(settings.auto);
   const rules = obj(settings.rules);
   const fees = obj(auto.network_fee);
@@ -393,13 +485,34 @@ function PayoutSettings({ settings, server, onChanged }: { settings: Raw; server
     minBsc: String(mins.BEP20 ?? 2),
   }));
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ text: string; bad?: boolean } | null>(null);
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const [failed, setFailed] = useState('');
+  const [changed, setChanged] = useState(false);
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+    setFailed('');
+    if (!changed) {
+      setChanged(true);
+      sync.onEdit();
+    }
+  };
   const n = (v: string) => (v.trim() === '' ? NaN : Number(v));
+  // The same limits as the server's checks of crypto_auto and crypto_rules.
+  const problem = !(Number.isInteger(n(form.hour)) && within(n(form.hour), 0, 23))
+    ? 'The payout time is a whole hour from 0 to 23.'
+    : !within(n(form.feeTron), 0, 100) || !within(n(form.feeBsc), 0, 100)
+      ? 'Network fees must be from 0 to 100 USDT.'
+      : !within(n(form.max), 0, 1_000_000)
+        ? 'The warning amount must be from 0 to 1,000,000 USD.'
+        : !within(n(form.hold), 0, 720)
+          ? 'The address change warning must be from 0 to 720 hours.'
+          : !within(n(form.minTron), 1, 100_000) || !within(n(form.minBsc), 0.5, 100_000)
+            ? 'Collect TRON from 1 USDT and BNB Chain from 0.5 USDT (up to 100,000).'
+            : '';
 
   async function save() {
+    if (problem) return;
     setBusy(true);
-    setStatus(null);
+    setFailed('');
     try {
       await rpc('admin_update_setting', {
         p_key: 'crypto_auto',
@@ -409,10 +522,9 @@ function PayoutSettings({ settings, server, onChanged }: { settings: Raw; server
         p_key: 'crypto_rules',
         p_value: { ...rules, auto_max_usd: n(form.max), address_hold_hours: n(form.hold), sweep_min: { TRC20: n(form.minTron), BEP20: n(form.minBsc) } },
       });
-      setStatus({ text: 'Saved.' });
       onChanged();
     } catch (err) {
-      setStatus({ text: friendlyMessage(err), bad: true });
+      setFailed(friendlyMessage(err));
     } finally {
       setBusy(false);
     }
@@ -445,14 +557,15 @@ function PayoutSettings({ settings, server, onChanged }: { settings: Raw; server
           <input type="number" min={0} max={720} step={1} value={form.hold} onChange={set('hold')} className={INPUT} />
         </Field>
       </div>
-      <button type="button" disabled={busy} onClick={() => void save()} className={BTN_PRIMARY}>
-        {busy ? '…' : 'Save'}
-      </button>
-      {status && (
-        <p role="status" className={`font-body-sm text-body-sm ${status.bad ? 'text-error' : 'text-primary'}`}>
-          {status.text}
-        </p>
-      )}
+      {changed && problem && <p className="font-body-sm text-body-sm text-error">{problem}</p>}
+      <StaleNote stale={sync.stale} onReload={sync.onReload} />
+      <div className="flex flex-wrap items-center gap-space-sm">
+        <button type="button" disabled={busy || !changed || Boolean(problem)} onClick={() => void save()} className={BTN_PRIMARY}>
+          {busy ? '…' : 'Save'}
+        </button>
+        <LiveSavedNote show={saved} />
+      </div>
+      <ErrorNote message={failed} />
     </Card>
   );
 }

@@ -22,7 +22,8 @@ export function TabHeader() {
   const money = useMoney();
 
   return (
-    <header className="fixed top-0 inset-x-0 z-50 bg-surface-container-lowest/90 backdrop-blur-xl pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.5)]">
+    // --app-strip: the admins' maintenance strip above it (see maintenance-gate.tsx).
+    <header className="fixed top-[var(--app-strip,0px)] inset-x-0 z-50 bg-surface-container-lowest/90 backdrop-blur-xl pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.5)]">
       <div className="h-16 px-space-md flex items-center justify-between gap-space-xs">
         <Link href="/" aria-label="XGAME home" className="flex items-center gap-space-sm">
           <BrandMark className="h-8 w-8 shrink-0" cutout="#070b17" />

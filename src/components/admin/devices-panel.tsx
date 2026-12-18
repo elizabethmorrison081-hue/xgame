@@ -1,9 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { Icon } from '@/components/icon';
+import { num } from '@/lib/money';
+import { SECTIONS } from './admin-sections';
 import {
   ago,
+  BTN_DANGER,
   BTN_QUIET,
   Card,
   Chip,
@@ -15,10 +19,10 @@ import {
   PlayerLink,
   type PersonRef,
   useAction,
+  useConfirm,
   useLoad,
   when,
 } from './admin-ui';
-import type { SettingRow } from './settings-panel';
 
 type Block = {
   id: number;
@@ -39,50 +43,31 @@ type Block = {
   allowed: boolean;
 };
 
-const MODES = [
-  {
-    id: 'strict',
-    title: 'Strict: one account per device',
-    text: 'Refuses a second account on the same phone or computer, even from another browser. Two identical phone models can look the same, so a rare player may need you to allow their device below.',
-  },
-  {
-    id: 'balanced',
-    title: 'Balanced',
-    text: 'Refuses a second account in the same browser or with the same device id. Someone switching browsers on one phone can get a second account.',
-  },
-] as const;
+/** A device let through the one-account-per-device check (admin_device_allows). */
+type Allow = { key: string; note: string | null; created_by_name: string | null; created_at: string };
+
+const LIVE = SECTIONS.devices.live;
+const NO_ARGS = {};
+const SHOW_ALLOWS = 5;
 
 export function DevicesPanel({ onOpenPlayer }: { onOpenPlayer: (id: string) => void }) {
-  const settings = useLoad<SettingRow[]>('admin_settings');
-  const blocks = useLoad<Block[]>('admin_device_blocks', { p_limit: 100 });
-  const modeAction = useAction(settings.reload);
+  const blocks = useLoad<Block[]>('admin_device_blocks', { p_limit: 100 }, true, { live: LIVE });
   const allowAction = useAction(blocks.reload);
-  const mode = settings.data?.find((s) => s.key === 'device_lock_mode')?.value ?? 'strict';
 
   return (
     <div className="flex flex-col gap-space-sm">
-      <Card>
-        <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Accounts per device</h2>
-        {MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            disabled={!settings.data || modeAction.busy !== null}
-            onClick={() => {
-              if (mode !== m.id) void modeAction.run('mode', 'admin_update_setting', { p_key: 'device_lock_mode', p_value: m.id });
-            }}
-            aria-pressed={mode === m.id}
-            className={`rounded-lg p-space-sm flex items-start gap-space-sm text-left transition-all ${mode === m.id ? 'bg-surface-container-high ring-1 ring-primary/60' : 'bg-surface-container-low'}`}
-          >
-            <Icon name={mode === m.id ? 'check_circle' : 'lock'} className={`text-[20px] mt-0.5 ${mode === m.id ? 'text-primary' : 'text-on-surface-variant'}`} filled={mode === m.id} />
-            <span>
-              <span className="block font-label-lg text-label-lg text-on-surface font-semibold">{m.title}</span>
-              <span className="block font-body-sm text-body-sm text-on-surface-variant">{m.text}</span>
-            </span>
-          </button>
-        ))}
-        <ErrorNote message={modeAction.error || (settings.data ? '' : settings.error)} />
-      </Card>
+      <p className="flex items-start gap-1.5 px-1 font-body-sm text-body-sm text-on-surface-variant">
+        <Icon name="info" className="text-[16px] shrink-0 mt-0.5" />
+        <span>
+          How many accounts one device may have (strict or balanced) is set in{' '}
+          <Link href="/admin?s=security" className="font-semibold text-secondary underline decoration-white/20 underline-offset-2">
+            {SECTIONS.security.label}
+          </Link>
+          .
+        </span>
+      </p>
+
+      <AllowedDevices />
 
       <h2 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider px-1 pt-space-xs">Refused sign-ups and logins</h2>
       <ErrorNote message={allowAction.error || (blocks.data ? '' : blocks.error)} />
@@ -97,7 +82,73 @@ export function DevicesPanel({ onOpenPlayer }: { onOpenPlayer: (id: string) => v
   );
 }
 
+/** Devices an admin let through, with Revoke. */
+function AllowedDevices() {
+  const confirm = useConfirm();
+  const { data, error, code, reload } = useLoad<Allow[]>('admin_device_allows', NO_ARGS, true, { live: LIVE });
+  const action = useAction(reload);
+  const [all, setAll] = useState(false);
+  const rows = Array.isArray(data) ? data : [];
+  const shown = all ? rows : rows.slice(0, SHOW_ALLOWS);
+
+  const revoke = async (a: Allow) => {
+    const ok = await confirm({
+      title: 'Revoke this allowed device?',
+      body: 'The device goes back to the normal check: another account on it is refused again. Accounts already using it are not logged out.',
+      confirmLabel: 'Revoke',
+      danger: true,
+    });
+    if (ok) await action.run<{ removed: number }>(a.key, 'admin_revoke_device_allow', { p_key: a.key });
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-space-sm">
+        <h2 className="flex items-center gap-1.5 font-label-lg text-label-lg text-on-surface font-bold">
+          <Icon name="verified_user" className="text-[18px] text-primary" />
+          Allowed devices
+        </h2>
+        {rows.length > 0 && <span className="font-label-md text-label-md text-on-surface-variant tabular-nums">{rows.length}</span>}
+      </div>
+      <p className="font-body-sm text-body-sm text-on-surface-variant">Devices you let a second account use. Revoke one to apply the normal check again.</p>
+      {code === 'database_not_ready' ? (
+        <p className="font-body-sm text-body-sm text-on-surface-variant">This list needs the latest database update.</p>
+      ) : !data ? (
+        error ? <ErrorNote message={error} /> : <div className="h-12 rounded bg-surface-container-high animate-pulse" />
+      ) : rows.length === 0 ? (
+        <p className="font-body-sm text-body-sm text-on-surface-variant">None yet. Use “Allow device” on a refused sign-up or login below.</p>
+      ) : (
+        <>
+          <ErrorNote message={action.error} />
+          <ul className="flex flex-col divide-y divide-white/5">
+            {shown.map((a) => (
+              <li key={a.key} className="py-1.5 flex items-center justify-between gap-space-sm">
+                <span className="min-w-0">
+                  <span className="block font-label-md text-label-md text-on-surface break-words">{a.note?.trim() || 'No note'}</span>
+                  <span className="block font-body-sm text-[11px] text-on-surface-variant truncate">
+                    {a.created_by_name ? `By ${a.created_by_name} · ` : ''}
+                    {ago(a.created_at)} · <span className="font-mono">{a.key.length > 14 ? `${a.key.slice(0, 12)}…` : a.key}</span>
+                  </span>
+                </span>
+                <button type="button" disabled={action.busy !== null} onClick={() => void revoke(a)} className={`${BTN_DANGER} h-8 shrink-0`}>
+                  {action.busy === a.key ? '…' : 'Revoke'}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {rows.length > SHOW_ALLOWS && (
+            <button type="button" onClick={() => setAll((v) => !v)} className={`${BTN_QUIET} h-8 self-start`}>
+              {all ? 'Show fewer' : `Show all ${num(rows.length)}`}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 function BlockCard({ block: b, action, onOpenPlayer }: { block: Block; action: ReturnType<typeof useAction>; onOpenPlayer: (id: string) => void }) {
+  const confirm = useConfirm();
   const [note, setNote] = useState('');
   const device = [b.os, b.browser, b.screen ? b.screen.join('×') : null].filter(Boolean).join(' · ') || 'Unknown device';
   if (b.reason === 'country_mismatch') {
@@ -150,10 +201,13 @@ function BlockCard({ block: b, action, onOpenPlayer }: { block: Block; action: R
           <button
             type="button"
             disabled={action.busy !== null}
-            onClick={() => {
-              if (window.confirm('Allow another account on this device? Only do this if you are sure it is a different person.')) {
-                void action.run(String(b.id), 'admin_allow_device', { p_event: b.id, p_note: note });
-              }
+            onClick={async () => {
+              const ok = await confirm({
+                title: 'Allow another account on this device?',
+                body: 'Only if you are sure it is a different person, like a family phone. You can revoke it later under Allowed devices.',
+                confirmLabel: 'Allow device',
+              });
+              if (ok) void action.run(String(b.id), 'admin_allow_device', { p_event: b.id, p_note: note });
             }}
             className={BTN_QUIET}
           >

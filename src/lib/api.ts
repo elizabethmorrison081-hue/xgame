@@ -12,8 +12,42 @@ export function setSessionLostHandler(handler: Handler | null) {
   onSessionLost = handler;
 }
 
-const SESSION_ENDING = new Set(['not_authenticated', 'profile_missing', 'account_suspended']);
-const DEVICE_REFUSALS = new Set(['device_taken', 'device_unidentified', 'automated', 'profile_missing', 'account_suspended', 'not_authenticated']);
+// 'maintenance' is not here: the app shows the maintenance screen instead.
+const SESSION_ENDING = new Set(['not_authenticated', 'profile_missing', 'account_suspended', 'session_revoked']);
+const DEVICE_REFUSALS = new Set([
+  'device_taken',
+  'device_unidentified',
+  'automated',
+  'profile_missing',
+  'account_suspended',
+  'not_authenticated',
+  'session_revoked',
+]);
+
+type CodeListener = (code: string) => void;
+const errorListeners = new Set<CodeListener>();
+
+/**
+ * Calls `fn` with the code of every refused call, wherever it was made: lets the app react in one
+ * place (e.g. maintenance, or an admin who must log in again). Returns the unsubscribe function.
+ */
+export function onApiError(fn: CodeListener): () => void {
+  errorListeners.add(fn);
+  return () => {
+    errorListeners.delete(fn);
+  };
+}
+
+function fail(code: string): ApiError {
+  errorListeners.forEach((fn) => {
+    try {
+      fn(code);
+    } catch (err) {
+      console.error(err);
+    }
+  });
+  return new ApiError(code);
+}
 
 function toCode(error: { message?: string; code?: string } | null): string {
   const message = error?.message ?? '';
@@ -37,10 +71,10 @@ export async function rpc<T>(fn: string, args?: Record<string, unknown>, retry =
     const check = await verifyDeviceOnce();
     if (check.ok) return rpc<T>(fn, args, false);
     if (DEVICE_REFUSALS.has(check.reason)) onSessionLost?.(check.reason);
-    throw new ApiError(check.reason);
+    throw fail(check.reason);
   }
   if (SESSION_ENDING.has(code)) onSessionLost?.(code);
-  throw new ApiError(code);
+  throw fail(code);
 }
 
 /** GETs one of our API routes and returns its body, throwing ApiError on failure. */
@@ -49,10 +83,10 @@ export async function getJson<T>(url: string): Promise<T> {
   try {
     res = await fetch(url, { headers: { accept: 'application/json' }, cache: 'no-store' });
   } catch {
-    throw new ApiError('network_error');
+    throw fail('network_error');
   }
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string };
-  if (!res.ok || data.ok === false) throw new ApiError(data.reason ?? 'server_error');
+  if (!res.ok || data.ok === false) throw fail(data.reason ?? 'server_error');
   return data as T;
 }
 
@@ -62,7 +96,7 @@ export async function postJson<T>(url: string, body: unknown): Promise<T> {
   try {
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
-    throw new ApiError('network_error');
+    throw fail('network_error');
   }
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string };
   if (!res.ok || data.ok === false) {
@@ -71,10 +105,10 @@ export async function postJson<T>(url: string, body: unknown): Promise<T> {
       const check = await verifyDeviceOnce();
       if (check.ok) return postJson<T>(url, body);
       onSessionLost?.(check.reason);
-      throw new ApiError(check.reason);
+      throw fail(check.reason);
     }
     if (SESSION_ENDING.has(reason)) onSessionLost?.(reason);
-    throw new ApiError(reason);
+    throw fail(reason);
   }
   return data as T;
 }

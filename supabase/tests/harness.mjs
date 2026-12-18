@@ -40,13 +40,20 @@ export async function createDb() {
   return db;
 }
 
-/** Runs one statement as a role with JWT claims, like PostgREST does. Returns rows or throws. */
+/**
+ * Runs one statement as a role with JWT claims, like PostgREST does. Returns rows or throws.
+ * Signed-in callers get iat and amr (signed in now, like a fresh login); who.claims overrides them.
+ */
 export async function as(db, who, text, params = []) {
+  const now = Math.floor(Date.now() / 1000);
   const claims = who.role === 'service_role'
     ? { role: 'service_role' }
     : who.role === 'anon'
       ? { role: 'anon' }
-      : { role: 'authenticated', sub: who.id, session_id: who.session };
+      : {
+          role: 'authenticated', sub: who.id, session_id: who.session, iat: now,
+          amr: [{ method: 'password', timestamp: now }], ...(who.claims ?? {}),
+        };
   await db.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify(claims)]);
   await db.query(`set role ${who.role}`);
   try {

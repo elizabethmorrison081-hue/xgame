@@ -8,7 +8,7 @@ import { QrCode } from '@/components/payments/qr-code';
 import { StatusPill } from '@/components/payments/status-pill';
 import { useOwnRows } from '@/components/payments/use-own-rows';
 import { rpc } from '@/lib/api';
-import { friendlyMessage } from '@/lib/errors';
+import { errorCode, friendlyMessage } from '@/lib/errors';
 import { formatMoney, num, parseTime, timeAgo } from '@/lib/money';
 import { countryName, flagEmoji } from '@/lib/phone';
 import { isUsdtNetwork } from '@/lib/usdt';
@@ -30,6 +30,8 @@ type Deposit = {
   payer_phone: string | null;
   payer_name: string | null;
   pay_to: string | null;
+  /** The name on the account paid to (set by the admin). */
+  pay_to_name?: string | null;
   tx_reference: string | null;
   status: 'awaiting_payment' | 'pending' | 'completed' | 'rejected' | 'cancelled';
   confirmed_via: 'sms' | 'admin' | 'chain' | null;
@@ -37,11 +39,18 @@ type Deposit = {
   created_at: string;
 };
 
-/** What a transaction id looks like on each network (from the payer's confirmation SMS). */
+/**
+ * What a transaction id looks like on each network (from the payer's confirmation SMS). The server
+ * takes 6 to 40 letters, digits, dots or dashes with at least 6 digits in a row.
+ */
 const TX_FORMATS: Record<Method, { test: RegExp; hint: string; example: string }> = {
   mtn: { test: /^\d{8,14}$/, hint: 'MTN transaction IDs are 11 digits.', example: 'e.g. 41234567890' },
   telecel: { test: /^\d{12,20}$/, hint: 'Telecel transaction IDs are 16 digits and start with 0000.', example: 'e.g. 0000011841337627' },
-  at: { test: /^[A-Za-z0-9][A-Za-z0-9.\-]{3,39}$/, hint: 'Enter the transaction ID exactly as it appears in the SMS.', example: 'e.g. AT2611030001' },
+  at: {
+    test: /^(?=.*\d{6})[A-Za-z0-9.-]{6,40}$/,
+    hint: 'Enter the transaction ID exactly as it appears in the SMS (it has at least 6 digits in a row).',
+    example: 'e.g. AT2611030001',
+  },
 };
 
 const NETWORKS: Record<Network, { label: string; asset: string }> = {
@@ -53,14 +62,27 @@ const NETWORKS: Record<Network, { label: string; asset: string }> = {
 
 const CHECK_GREEN = { badge: 'w-4 h-4 rounded-full bg-primary items-center justify-center text-on-primary flex', icon: 'text-[12px] font-bold' };
 
-const METHODS: { id: Method; name: string; detail: string }[] = [
-  // MTN's detail line shows the deposit limits from app_settings instead.
-  { id: 'mtn', name: 'MTN MoMo', detail: '' },
-  { id: 'telecel', name: 'Telecel Cash', detail: '0% Fee' },
-  { id: 'at', name: 'AT Money', detail: 'AirtelTigo Express' },
+const METHODS: { id: Method; name: string }[] = [
+  { id: 'mtn', name: 'MTN MoMo' },
+  { id: 'telecel', name: 'Telecel Cash' },
+  { id: 'at', name: 'AT Money' },
 ];
+const methodName = (m: string) => METHODS.find((x) => x.id === m)?.name ?? 'Mobile Money';
+
+/** The network of a Ghana MoMo number from its prefix (024, 020, 027, ...), or null. */
+function networkOf(phone: string | null | undefined): Method | null {
+  const d = (phone ?? '').replace(/\D/g, '');
+  const local = d.startsWith('233') ? `0${d.slice(3)}` : d.startsWith('0') ? d : `0${d}`;
+  const prefix = local.slice(0, 3);
+  if (['024', '025', '053', '054', '055', '059'].includes(prefix)) return 'mtn';
+  if (['020', '050'].includes(prefix)) return 'telecel';
+  if (['026', '027', '056', '057'].includes(prefix)) return 'at';
+  return null;
+}
 
 const QUICK_AMOUNTS = [50, 100, 250, 500, 1000];
+/** How often to look at a waiting deposit, besides the live updates. */
+const WAITING_POLL_MS = 20_000;
 
 const MODE_ACTIVE =
   'flex-1 py-2 px-3 rounded-full font-label-md text-label-md flex items-center justify-center gap-1.5 transition-all duration-200 bg-secondary-container text-on-secondary-container shadow-md';
@@ -100,9 +122,8 @@ function ghanaLocal(e164: string | undefined) {
 
 export function DepositFlow() {
   const { profile, settings, money } = useApp();
-  const { rows: deposits, upsert } = useOwnRows<Deposit>('deposits');
+  const { rows: deposits, upsert, reload: reloadDeposits } = useOwnRows<Deposit>('deposits');
   const [mode, setMode] = useState<Mode | null>(null);
-  const [methodChoice, setMethod] = useState<Method>('mtn');
   const [amount, setAmount] = useState('100');
   const [phoneInput, setPhone] = useState<string | null>(null);
   const [networkChoice, setNetwork] = useState<Network>('TRC20');
@@ -122,8 +143,10 @@ export function DepositFlow() {
 
   const country = profile?.country_code ?? 'GH';
   const activeMode: Mode = mode ?? (country === 'GH' ? 'gh' : 'intl');
-  const momo = settings.momoAccounts;
-  const methodOn = (m: Method) => settings.depositMethods.momo && momo[m].enabled && Boolean(momo[m].number);
+  // Maintenance: no new deposits from players; an open MoMo request can still be paid, finished or cancelled.
+  const maintenance = settings.maintenance.enabled && profile?.role !== 'admin';
+  // One Mobile Money option: the server gives each request one of the admin's accounts at random.
+  const momoOn = settings.depositMethods.momo;
   const networksOn = settings.depositMethods.crypto
     ? (Object.keys(NETWORKS) as Network[]).filter((n) => settings.cryptoAddresses[n])
     : [];
@@ -134,13 +157,12 @@ export function DepositFlow() {
     const ghs = t.amount_ghs === null ? null : num(t.amount_ghs);
     setToast({ title: 'Deposit confirmed', body: ghs === null ? 'Your USDT is in your wallet.' : `${money.format(ghs)} is in your wallet.`, visible: true });
   }, [money]);
-  const auto = useAutoCrypto(activeMode === 'intl' && autoWanted, onCredited);
-  const autoLoading = activeMode === 'intl' && autoWanted && auto.state === 'loading';
+  const auto = useAutoCrypto(activeMode === 'intl' && autoWanted && !maintenance, onCredited);
+  const autoLoading = activeMode === 'intl' && autoWanted && !maintenance && auto.state === 'loading';
   const autoNetworks = auto.state === 'ready' ? auto.networks.filter((n) => settings.cryptoAuto.networks[n]) : [];
   const isAutoNetwork = (n: Network) => isUsdtNetwork(n) && autoNetworks.includes(n);
   const cryptoNetworks = (Object.keys(NETWORKS) as Network[]).filter((n) => isAutoNetwork(n) || networksOn.includes(n));
   // Fall back to a network / method that is actually configured.
-  const method = methodOn(methodChoice) ? methodChoice : (METHODS.find((m) => methodOn(m.id))?.id ?? methodChoice);
   const network = cryptoNetworks.includes(networkChoice) ? networkChoice : (cryptoNetworks[0] ?? networkChoice);
   const autoNetwork = isUsdtNetwork(network) && isAutoNetwork(network) ? network : null;
   const address = settings.cryptoAddresses[network];
@@ -158,6 +180,17 @@ export function DepositFlow() {
 
   const showToast = (title: string, body: string) => setToast({ title, body, visible: true });
 
+  // Deposits update live (useOwnRows); while one is still waiting, look again now and then too, in
+  // case a live signal is missed (or the database has none yet).
+  const waiting = deposits?.some((d) => d.status === 'awaiting_payment' || d.status === 'pending') ?? false;
+  useEffect(() => {
+    if (!waiting) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') reloadDeposits();
+    }, WAITING_POLL_MS);
+    return () => clearInterval(id);
+  }, [waiting, reloadDeposits]);
+
   // The merchant phone's SMS can confirm a deposit at any moment (live update): say so.
   const changed = deposits?.find((d) => watched[d.id] !== undefined && watched[d.id] !== d.status);
   if (changed) {
@@ -173,6 +206,19 @@ export function DepositFlow() {
     setTimeout(() => setCopied((c) => (c === label ? '' : c)), 2000);
   }
 
+  /** A MoMo request to one of the admin's accounts, picked at random by the server. */
+  async function createMomoDeposit(value: number, local: string) {
+    try {
+      return await rpc<Deposit>('create_deposit', { p_method: 'momo', p_amount: value, p_payer_phone: local });
+    } catch (err) {
+      // A database without the account list takes a network: one of the numbers set there.
+      const legacy = METHODS.map((m) => m.id).filter((m) => settings.momoAccounts[m].enabled && settings.momoAccounts[m].number);
+      if (errorCode(err) !== 'invalid_method' || legacy.length === 0) throw err;
+      const pick = legacy[Math.floor(Math.random() * legacy.length)];
+      return rpc<Deposit>('create_deposit', { p_method: pick, p_amount: value, p_payer_phone: local });
+    }
+  }
+
   async function requestMomo(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -185,7 +231,7 @@ export function DepositFlow() {
     }
     setBusy(true);
     try {
-      const deposit = await rpc<Deposit>('create_deposit', { p_method: method, p_amount: value, p_payer_phone: local });
+      const deposit = await createMomoDeposit(value, local);
       watch(deposit);
       upsert(deposit);
       setOpenDeposit(deposit);
@@ -202,8 +248,10 @@ export function DepositFlow() {
     if (!payment) return;
     setError('');
     const tx = momoTx.replace(/\s+/g, '');
-    const format = TX_FORMATS[payment.method as Method];
+    const payerNet = networkOf(payment.payer_phone);
+    const format = payerNet ? TX_FORMATS[payerNet] : null;
     if (format && !format.test.test(tx)) return setError(format.hint);
+    if (!/^(?=.*\d{6})[A-Za-z0-9.-]{6,40}$/.test(tx)) return setError(friendlyMessage('invalid_reference'));
     const name = (payerName ?? profile?.full_name ?? '').trim();
     if (name.length < 2) return setError(friendlyMessage('invalid_payer_name'));
     setBusy(true);
@@ -268,10 +316,13 @@ export function DepositFlow() {
   }
 
   const value = parseFloat(amount) || 0;
-  const anyMomo = METHODS.some((m) => methodOn(m.id));
 
+  // Settings (methods, numbers, limits) are live through AppProvider; the player's own deposits
+  // through useOwnRows. The admin's announcement shows above this (StackHeader).
   return (
     <div className="flex flex-col w-full px-space-md py-space-sm space-y-space-md pb-12">
+      {maintenance && <MaintenanceNote open={deposits?.some((d) => d.status === 'awaiting_payment') ?? false} />}
+
       {/* Region + switch */}
       <div className="relative overflow-hidden bg-surface-container-low rounded-lg p-space-md shadow-lg">
         <div className="flex items-center justify-between gap-space-sm">
@@ -316,8 +367,7 @@ export function DepositFlow() {
           {payment ? (
             <PaymentCard
               deposit={payment}
-              merchantName={momo[payment.method as Method]?.name ?? ''}
-              methodName={METHODS.find((m) => m.id === payment.method)?.name ?? 'Mobile Money'}
+              merchantName={payment.pay_to_name ?? settings.momoAccounts[payment.method as Method]?.name ?? ''}
               copied={copied}
               onCopy={copy}
               tx={momoTx}
@@ -329,7 +379,7 @@ export function DepositFlow() {
               busy={busy}
               error={error}
             />
-          ) : (
+          ) : maintenance ? null : (
             <>
               <div className="space-y-space-xs">
                 <div className="flex items-center justify-between px-1">
@@ -339,36 +389,26 @@ export function DepositFlow() {
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-space-xs">
-                  {METHODS.map((m) => {
-                    const on = methodOn(m.id);
-                    return (
-                      <div
-                        key={m.id}
-                        {...(on ? pressable(() => setMethod(m.id)) : { 'aria-disabled': true })}
-                        aria-pressed={on ? method === m.id : undefined}
-                        className={!on ? GATEWAY_OFF : method === m.id ? GATEWAY_SELECTED : GATEWAY_IDLE}
-                      >
-                        <div className="flex justify-between items-start">
-                          <NetworkLogo network={m.id} className="w-9 h-9 shadow-sm" />
-                          {on && method === m.id && (
-                            <span className={CHECK_GREEN.badge}>
-                              <Icon name="check" className={CHECK_GREEN.icon} />
-                            </span>
-                          )}
-                        </div>
-                        <div>
-                          <p className="font-headline-md text-headline-md text-on-surface leading-tight">{m.name}</p>
-                          <p className="font-body-sm text-body-sm text-on-surface-variant">
-                            {!on
-                              ? 'Unavailable right now'
-                              : m.id === 'mtn'
-                                ? `${settings.depositLimits.min.toLocaleString('en-US')} - ${settings.depositLimits.max.toLocaleString('en-US')} GHS`
-                                : m.detail}
-                          </p>
-                        </div>
+                  <div aria-pressed={momoOn ? true : undefined} aria-disabled={momoOn ? undefined : true} className={momoOn ? GATEWAY_SELECTED : GATEWAY_OFF}>
+                    <div className="flex justify-between items-start">
+                      <div className="flex -space-x-2.5" aria-hidden>
+                        {METHODS.map((m) => (
+                          <NetworkLogo key={m.id} network={m.id} className="w-9 h-9 shadow-sm ring-2 ring-surface-container-high" />
+                        ))}
                       </div>
-                    );
-                  })}
+                      {momoOn && (
+                        <span className={CHECK_GREEN.badge}>
+                          <Icon name="check" className={CHECK_GREEN.icon} />
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <p className="font-headline-md text-headline-md text-on-surface leading-tight">Mobile Money</p>
+                      <p className="font-body-sm text-body-sm text-on-surface-variant">
+                        {momoOn ? 'MTN • Telecel • AT' : 'Unavailable right now'}
+                      </p>
+                    </div>
+                  </div>
                   <div {...pressable(() => setMode('intl'))} className={GATEWAY_IDLE}>
                     <div className="flex justify-between items-start">
                       <div className="w-9 h-9 rounded-full bg-surface-variant text-primary flex items-center justify-center shadow-sm">
@@ -377,14 +417,14 @@ export function DepositFlow() {
                       <Icon name="open_in_new" className="text-on-surface-variant text-[16px]" />
                     </div>
                     <div>
-                      <p className="font-headline-md text-headline-md text-on-surface leading-tight">Crypto Hub</p>
+                      <p className="font-headline-md text-headline-md text-on-surface leading-tight">Crypto</p>
                       <p className="font-body-sm text-body-sm text-secondary">USDT • BTC • ETH</p>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {anyMomo ? (
+              {momoOn ? (
                 <form onSubmit={requestMomo} className="bg-surface-container-low p-space-md space-y-space-md shadow-lg">
                   <div className="space-y-space-xs">
                     <label htmlFor="deposit-amount" className="font-label-md text-label-md text-on-surface-variant block">
@@ -467,7 +507,7 @@ export function DepositFlow() {
                   </button>
                   <div className="flex items-center justify-center gap-1.5 text-on-surface-variant">
                     <Icon name="timer" className="text-[16px] text-primary" />
-                    <span className="font-body-sm text-body-sm">Next you’ll get our number and a short reference: pay with it and it’s confirmed automatically</span>
+                    <span className="font-body-sm text-body-sm">Next you’ll get the number to pay and a short reference. Pay from any network: it’s confirmed automatically</span>
                   </div>
                 </form>
               ) : (
@@ -476,7 +516,7 @@ export function DepositFlow() {
             </>
           )}
         </div>
-      ) : (
+      ) : maintenance ? null : (
         <div className="flex flex-col space-y-space-md">
           <div className="bg-surface-container-low p-space-md flex gap-space-sm shadow-md">
             <div className="w-8 h-8 rounded-full bg-surface-variant flex items-center justify-center text-secondary shrink-0">
@@ -660,7 +700,6 @@ export function DepositFlow() {
 type PaymentCardProps = {
   deposit: Deposit;
   merchantName: string;
-  methodName: string;
   copied: string;
   onCopy: (text: string, label: string) => void;
   tx: string;
@@ -679,10 +718,12 @@ type PaymentCardProps = {
  * the transaction id.
  */
 function PaymentCard(props: PaymentCardProps) {
-  const { deposit, merchantName, methodName, copied, onCopy, tx, onTxChange, payerName, onPayerNameChange } = props;
+  const { deposit, merchantName, copied, onCopy, tx, onTxChange, payerName, onPayerNameChange } = props;
   const { onSubmit, onCancel, busy, error } = props;
   const code = deposit.pay_code ?? deposit.reference;
-  const format = TX_FORMATS[deposit.method as Method];
+  // The transaction id comes from the payer's own network's SMS.
+  const payerNet = networkOf(deposit.payer_phone);
+  const format = payerNet ? TX_FORMATS[payerNet] : null;
   return (
     <form onSubmit={onSubmit} className="bg-surface-container-low p-space-md space-y-space-md shadow-lg rounded">
       <div className="flex items-center justify-between gap-space-sm">
@@ -694,10 +735,11 @@ function PaymentCard(props: PaymentCardProps) {
       </div>
       <ol className="space-y-space-sm font-body-md text-body-md text-on-surface-variant list-decimal pl-5">
         <li>
-          On your phone, send <strong className="text-on-surface">GH₵ {formatMoney(num(deposit.amount))}</strong> with {methodName} to:
+          On your phone, send <strong className="text-on-surface">GH₵ {formatMoney(num(deposit.amount))}</strong> by Mobile Money (any network) to
+          this {methodName(deposit.method)} number:
         </li>
       </ol>
-      <CopyRow label={merchantName ? `Merchant · ${merchantName}` : 'Merchant number'} value={deposit.pay_to ?? ''} copied={copied === 'merchant'} onCopy={() => onCopy(deposit.pay_to ?? '', 'merchant')} />
+      <CopyRow label={merchantName ? `${methodName(deposit.method)} · ${merchantName}` : `${methodName(deposit.method)} number`} value={deposit.pay_to ?? ''} copied={copied === 'merchant'} onCopy={() => onCopy(deposit.pay_to ?? '', 'merchant')} />
       <CopyRow label="Reference: type this in the payment" value={code} copied={copied === 'reference'} onCopy={() => onCopy(code, 'reference')} />
       <div className="flex items-center gap-space-xs rounded-lg bg-surface-container-lowest px-space-md py-2.5" role="status">
         <span className="w-2 h-2 shrink-0 rounded-full bg-primary animate-pulse" />
@@ -724,7 +766,7 @@ function PaymentCard(props: PaymentCardProps) {
         <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Transaction ID</span>
         <input
           type="text"
-          inputMode={deposit.method === 'at' ? 'text' : 'numeric'}
+          inputMode={payerNet === 'at' || payerNet === null ? 'text' : 'numeric'}
           value={tx}
           onChange={(e) => onTxChange(e.target.value)}
           placeholder={format?.example ?? 'From the confirmation SMS'}
@@ -735,7 +777,7 @@ function PaymentCard(props: PaymentCardProps) {
       {error && <ErrorNote message={error} />}
       <button
         type="submit"
-        disabled={busy || tx.trim().length < 4}
+        disabled={busy || tx.replace(/\s+/g, '').length < 6}
         className="w-full py-4 rounded-full bg-primary-container text-on-primary-container font-headline-md text-headline-md flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(132,204,22,0.35)] active:scale-[0.98] transition-all disabled:opacity-60"
       >
         <Icon name={busy ? 'progress_activity' : 'task_alt'} className={`text-[22px]${busy ? ' animate-spin' : ''}`} />
@@ -785,7 +827,7 @@ function RecentDeposits({ deposits, onContinue }: { deposits: Deposit[] | null; 
             <div className="flex flex-col min-w-0">
               <span className="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums">{money.format(num(d.amount))}</span>
               <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                {d.method === 'crypto' ? `${d.network} · $${formatMoney(num(d.usd_amount))}` : METHODS.find((m) => m.id === d.method)?.name} ·{' '}
+                {d.method === 'crypto' ? `${d.network} · $${formatMoney(num(d.usd_amount))}` : 'Mobile Money'} ·{' '}
                 {d.pay_code ?? d.reference} · {timeAgo(parseTime(d.created_at))}
                 {d.status === 'completed' && (d.confirmed_via === 'sms' || d.confirmed_via === 'chain') ? ' · confirmed automatically' : ''}
               </span>
@@ -817,6 +859,24 @@ function ErrorNote({ message }: { message: string }) {
       <Icon name="warning" className="text-[18px] shrink-0" />
       <span>{message}</span>
     </div>
+  );
+}
+
+/** Maintenance mode: new deposits are refused; an open request can still be finished. */
+function MaintenanceNote({ open }: { open: boolean }) {
+  return (
+    <section role="status" className="rounded-lg border border-tertiary/40 bg-tertiary-container/10 p-space-md flex items-start gap-space-sm">
+      <span className="w-10 h-10 shrink-0 rounded-full bg-tertiary-container/20 text-tertiary flex items-center justify-center">
+        <Icon name="construction" className="text-[22px]" />
+      </span>
+      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+        <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Deposits are paused during maintenance</h2>
+        <p className="font-body-sm text-body-sm text-on-surface-variant">
+          New deposits open again as soon as we&apos;re done.
+          {open ? ' Already paid an open request? You can still finish or cancel it below.' : ''}
+        </p>
+      </div>
+    </section>
   );
 }
 

@@ -11,6 +11,8 @@ export const createClient = (cookieStore: Awaited<ReturnType<typeof cookies>>) =
     supabaseKey!,
     {
       global: { fetch: resilientFetch },
+      // Auth cookies only travel over https in production.
+      cookieOptions: { secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" },
       cookies: {
         getAll() {
           return cookieStore.getAll()

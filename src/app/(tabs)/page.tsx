@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { FestiveText } from '@/components/festive/festive';
+import { Snowfall } from '@/components/festive/snowfall';
 import { HomePromo } from '@/components/home/home-promo';
 import { LiveTicker } from '@/components/home/live-ticker';
 import { QuickGames } from '@/components/home/quick-games';
@@ -27,9 +29,10 @@ const SHORTCUTS: { label: string; href: string; icon: IconName; tone: string; do
 
 export default function HomePage() {
   return (
-    <div className="flex flex-col w-full pb-6 space-y-4">
+    <div className="relative flex flex-col w-full pb-6 space-y-4">
+      <Snowfall />
       {/* Category quick selector */}
-      <section className="w-full px-space-md pt-2">
+      <section className="relative w-full px-space-md pt-2">
         <div className="flex items-center gap-space-xs overflow-x-auto py-1">
           {CATEGORIES.map((category, i) => (
             <Link
@@ -88,7 +91,9 @@ export default function HomePage() {
               className="py-2 px-2 rounded-xl bg-surface-container text-tertiary-fixed font-label-md text-label-md flex items-center justify-center gap-1 font-bold active:scale-95 transition-all relative overflow-hidden"
             >
               <Icon name="card_giftcard" className="text-[18px] text-tertiary" />
-              <span>Check-in</span>
+              <span>
+                <FestiveText festive="Christmas" plain="Check-in" />
+              </span>
               <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-tertiary" />
             </Link>
           </div>

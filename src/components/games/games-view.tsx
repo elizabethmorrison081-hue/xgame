@@ -12,7 +12,8 @@ import { GAME_NAMES } from '@/lib/games';
 import { num } from '@/lib/money';
 import { createClient } from '@/utils/supabase/client';
 import { GAME_ART } from './game-art';
-import { useGamesCatalog, type CatalogGame, type GameCategory } from './use-games-catalog';
+import { PausedNotice } from './paused-notice';
+import { isPaused, useGamesCatalog, type CatalogGame, type GameCategory } from './use-games-catalog';
 import { useGamesOverview } from './use-games-overview';
 
 type Filter = GameCategory | 'popular';
@@ -131,9 +132,14 @@ export function GamesView() {
 
   const peak = overview?.aviator_peak_hour == null ? null : num(overview.aviator_peak_hour);
   const topWin = overview?.top_win_today ?? null;
+  const topWinSlug = (topWin?.game ?? 'aviator').replace(/_/g, '-');
+  const pausedSlug = (slug: string) => games.some((game) => game.slug === slug && isPaused(game));
 
   return (
     <div className="flex flex-col w-full pb-12">
+      {/* An admin has put this player's playing on hold: every game refuses new rounds. */}
+      {profile?.play_held && <PausedNotice reason="held" holdReason={profile.play_hold_reason} className="mx-margin mt-space-md" />}
+
       {/* Search */}
       <div className="px-margin pt-space-md flex items-center gap-space-sm">
         <div className="flex-1 relative flex items-center bg-surface-container rounded-full px-space-md py-2.5 shadow-inner">
@@ -192,12 +198,18 @@ export function GamesView() {
               {peak !== null ? `Top multiplier this hour: ${peak.toFixed(2)}x` : 'A new round takes off every few seconds'}
             </p>
             <div className="mt-space-sm flex items-center gap-2">
-              <Link
-                href="/games/aviator"
-                className="px-space-md py-1.5 rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold shadow-[0_4px_14px_rgba(163,230,53,0.3)] active:scale-95 transition-all"
-              >
-                Bet Now
-              </Link>
+              {pausedSlug('aviator') ? (
+                <span className="px-space-md py-1.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-md text-label-md font-bold">
+                  Paused for now
+                </span>
+              ) : (
+                <Link
+                  href="/games/aviator"
+                  className="px-space-md py-1.5 rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold shadow-[0_4px_14px_rgba(163,230,53,0.3)] active:scale-95 transition-all"
+                >
+                  Bet Now
+                </Link>
+              )}
               <span className="font-label-sm text-label-sm text-on-surface-variant">
                 Min: {money.format(settings.gameLimits.aviator.min)}
               </span>
@@ -228,11 +240,6 @@ export function GamesView() {
           <span>{online.total.toLocaleString('en-US')} Online</span>
         </div>
       </div>
-      {online.real && online.shown && (
-        <p className="px-margin mt-1 text-right font-body-sm text-[11px] text-on-surface-variant">
-          Admin view: real players. Players see {online.shown.total.toLocaleString('en-US')} online.
-        </p>
-      )}
 
       {/* Game grid */}
       <div className="px-margin mt-space-sm grid grid-cols-2 gap-space-sm">
@@ -285,13 +292,19 @@ export function GamesView() {
               </div>
             </div>
           </div>
-          <Link
-            href={`/games/${(topWin?.game ?? 'aviator').replace(/_/g, '-')}`}
-            className="px-3 py-1.5 rounded-full bg-surface-container text-secondary font-label-sm text-label-sm font-bold flex items-center gap-0.5 hover:bg-secondary-container hover:text-on-secondary-container transition-all active:scale-95"
-          >
-            <span>Play</span>
-            <Icon name="arrow_forward" className="text-[14px]" />
-          </Link>
+          {pausedSlug(topWinSlug) ? (
+            <span className="shrink-0 px-3 py-1.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-bold">
+              Paused
+            </span>
+          ) : (
+            <Link
+              href={`/games/${topWinSlug}`}
+              className="shrink-0 px-3 py-1.5 rounded-full bg-surface-container text-secondary font-label-sm text-label-sm font-bold flex items-center gap-0.5 hover:bg-secondary-container hover:text-on-secondary-container transition-all active:scale-95"
+            >
+              <span>Play</span>
+              <Icon name="arrow_forward" className="text-[14px]" />
+            </Link>
+          )}
         </div>
       </div>
     </div>
@@ -313,6 +326,8 @@ function GameCard({ game, aboveFold, favorite, onFavorite, playing }: GameCardPr
   const [popping, setPopping] = useState(false);
   const art = GAME_ART[game.slug];
   const href = `/games/${game.slug}`;
+  // Paused by an admin: still listed, greyed out, and it can't be opened to play.
+  const paused = isPaused(game);
 
   function tapHeart() {
     setPopping(true);
@@ -321,9 +336,9 @@ function GameCard({ game, aboveFold, favorite, onFavorite, playing }: GameCardPr
   }
 
   return (
-    <div className="group relative flex flex-col rounded-2xl bg-surface-container overflow-hidden shadow-md transition-all active:scale-[0.98]">
+    <div className={`group relative flex flex-col rounded-2xl bg-surface-container overflow-hidden shadow-md transition-all${paused ? '' : ' active:scale-[0.98]'}`}>
       <div className="relative w-full aspect-[4/3] bg-surface-container-high overflow-hidden">
-        <ArtImage src={art.image} alt={art.alt} eager={aboveFold} className="w-full h-full object-cover" />
+        <ArtImage src={art.image} alt={art.alt} eager={aboveFold} className={`w-full h-full object-cover${paused ? ' grayscale opacity-50' : ''}`} />
         <div className="absolute inset-0 bg-gradient-to-t from-surface-container via-surface-container/20 to-transparent" />
         {/* Live players */}
         <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md">
@@ -339,26 +354,39 @@ function GameCard({ game, aboveFold, favorite, onFavorite, playing }: GameCardPr
         >
           <Icon name="favorite" className="text-[16px]" filled={favorite} />
         </button>
-        {game.tag && (
-          <div className="absolute bottom-2 left-2 flex items-center gap-1">
-            <span className={`px-1.5 py-0.5 rounded ${TAG_STYLES[game.tag_style] ?? TAG_STYLES.primary} font-label-sm text-[9px] font-extrabold uppercase`}>
-              {game.tag}
-            </span>
+        {paused ? (
+          <div className="absolute bottom-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/30 text-tertiary">
+            <Icon name="pause_circle" className="text-[12px]" />
+            <span className="font-label-sm text-[9px] font-extrabold uppercase">Paused for now</span>
           </div>
+        ) : (
+          game.tag && (
+            <div className="absolute bottom-2 left-2 flex items-center gap-1">
+              <span className={`px-1.5 py-0.5 rounded ${TAG_STYLES[game.tag_style] ?? TAG_STYLES.primary} font-label-sm text-[9px] font-extrabold uppercase`}>
+                {game.tag}
+              </span>
+            </div>
+          )
         )}
       </div>
       <div className="p-space-sm flex flex-col justify-between flex-1">
         <div>
-          <h4 className="font-label-lg text-label-lg text-on-surface truncate">{game.title}</h4>
+          <h4 className={`font-label-lg text-label-lg truncate ${paused ? 'text-on-surface-variant' : 'text-on-surface'}`}>{game.title}</h4>
           <p className="font-body-sm text-body-sm text-on-surface-variant text-[11px] truncate">{game.studio}</p>
         </div>
         <div className="mt-space-sm flex items-center gap-1.5 pt-1">
-          <Link
-            href={href}
-            className="flex-1 py-1.5 rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold flex items-center justify-center shadow-[0_2px_10px_rgba(163,230,53,0.3)] active:scale-95 transition-all"
-          >
-            Play
-          </Link>
+          {paused ? (
+            <span className="flex-1 py-1.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-md text-label-md font-bold flex items-center justify-center cursor-not-allowed">
+              Paused
+            </span>
+          ) : (
+            <Link
+              href={href}
+              className="flex-1 py-1.5 rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold flex items-center justify-center shadow-[0_2px_10px_rgba(163,230,53,0.3)] active:scale-95 transition-all"
+            >
+              Play
+            </Link>
+          )}
           <span className="px-2 py-1.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm tabular-nums" title="Rounds played in the last 24 hours">
             {num(game.plays_24h).toLocaleString('en-US')} today
           </span>

@@ -23,7 +23,7 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
  * Stake box from the Aviator layout: − amount + with quick-pick amounts underneath. The player
  * sees and types amounts in their own currency; the game gets cedis.
  */
-export function StakeInput({ value, onChange, quick = [1, 2, 5, 10], min = 1, max = 1000, disabled }: StakeInputProps) {
+export function StakeInput({ value, onChange, quick = [5, 10, 20, 50], min = 5, max = 1000, disabled }: StakeInputProps) {
   const money = useMoney();
   const set = (ghs: number) => onChange(clamp(ghs, min, max));
   /** A button press: the stake click, then the new amount. */

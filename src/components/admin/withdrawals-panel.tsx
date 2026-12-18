@@ -5,6 +5,7 @@ import { Icon } from '@/components/icon';
 import { StatusPill, withdrawalStatus } from '@/components/payments/status-pill';
 import { formatMoney, num } from '@/lib/money';
 import { hourText, isUsdtNetwork, NETWORK_NAMES, txLink } from '@/lib/usdt';
+import { SECTIONS } from './admin-sections';
 import {
   ago,
   BTN_DANGER,
@@ -26,8 +27,8 @@ import {
   SearchBox,
   Stat,
   useAction,
+  useConfirm,
   useLoad,
-  usePoll,
   when,
 } from './admin-ui';
 
@@ -98,6 +99,14 @@ const open = (w: AdminWithdrawal) => w.status === 'pending' && w.crypto_state !=
 /** Paid by the server once approved (mobile money is paid by hand). */
 const approvable = (w: AdminWithdrawal) => w.status === 'pending' && (w.crypto_state === 'review' || w.crypto_state === 'held');
 
+const LIVE = SECTIONS.withdrawals.live;
+const NO_ARGS = {};
+
+/** Why the server held a USDT payout, for the reasons stored as a code. */
+const HOLD_TEXT: Record<string, string> = {
+  withdraw_hold: 'Withdrawals are on hold for this player.',
+};
+
 const FLAG_TEXT: Record<string, string> = {
   address_changed: 'Payout address changed just before the request',
   large: 'Large amount',
@@ -112,18 +121,19 @@ export function WithdrawalsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState('');
   const [message, setMessage] = useState('');
-  const { data, error, reload } = useLoad<AdminWithdrawal[]>('admin_withdrawals', {
-    p_status: status,
-    p_search: search || null,
-    p_limit: 200,
-  });
-  const stats = useLoad<Stats>('admin_withdrawal_stats');
+  const confirm = useConfirm();
+  const { data, error, reload } = useLoad<AdminWithdrawal[]>(
+    'admin_withdrawals',
+    { p_status: status, p_search: search || null, p_limit: 200 },
+    true,
+    { live: LIVE },
+  );
+  const stats = useLoad<Stats>('admin_withdrawal_stats', NO_ARGS, true, { live: LIVE });
   const reloadStats = stats.reload;
   const reloadAll = useCallback(() => {
     reload();
     reloadStats();
   }, [reload, reloadStats]);
-  usePoll(reloadAll);
   const done = useCallback(() => {
     reloadAll();
     onChange();
@@ -161,7 +171,12 @@ export function WithdrawalsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id
       return;
     }
     const total = auto.reduce((sum, w) => sum + num(w.crypto_amount), 0);
-    if (!window.confirm(`Approve ${plural(auto.length, 'USDT payout')}, ${usdt(total)} in total? They are sent from the payout wallet.`)) return;
+    const ok = await confirm({
+      title: auto.length === 1 ? `Approve ${usdt(total)}?` : `Approve ${plural(auto.length, 'USDT payout')}?`,
+      body: `${usdt(total)} in total, sent from the payout wallet. This can't be undone once sent.`,
+      confirmLabel: auto.length === 1 ? 'Approve' : `Approve ${auto.length}`,
+    });
+    if (!ok) return;
     const r = await action.run<{ approved: number; skipped: number }>('bulk', 'admin_approve_withdrawals', { p_ids: auto.map((w) => w.id) });
     if (!r) return;
     setSelected(new Set());
@@ -174,7 +189,13 @@ export function WithdrawalsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id
   async function decline(list: AdminWithdrawal[], reason: string) {
     if (!list.length) return;
     const total = list.reduce((sum, w) => sum + num(w.amount), 0);
-    if (!window.confirm(`Decline ${plural(list.length, 'withdrawal')}? ${ghs(total)} goes back to the players' balances.`)) return;
+    const ok = await confirm({
+      title: list.length === 1 ? 'Decline this withdrawal?' : `Decline ${plural(list.length, 'withdrawal')}?`,
+      body: `${ghs(total)} goes back to ${list.length === 1 ? "the player's balance" : "the players' balances"}.${reason.trim() ? ` They see: "${reason.trim()}"` : ''}`,
+      confirmLabel: list.length === 1 ? 'Decline & refund' : `Decline ${list.length}`,
+      danger: true,
+    });
+    if (!ok) return;
     const r = await action.run<{ declined: number; skipped: number }>('bulk', 'admin_decline_withdrawals', {
       p_ids: list.map((w) => w.id),
       p_note: reason.trim() || null,
@@ -312,6 +333,7 @@ function WithdrawalCard({
   onDecline: (reason: string) => void;
   onOpenPlayer: (id: string) => void;
 }) {
+  const confirm = useConfirm();
   const [payoutRef, setPayoutRef] = useState('');
   const [note, setNote] = useState('');
   const busy = action.busy !== null;
@@ -380,7 +402,9 @@ function WithdrawalCard({
                     ? "The server didn't send it"
                     : 'The payout did not go through'}
           </span>
-          {state === 'held' && w.crypto_hold && <span className="font-body-sm text-body-sm text-on-surface">{w.crypto_hold}</span>}
+          {state === 'held' && w.crypto_hold && (
+            <span className="font-body-sm text-body-sm text-on-surface">{Object.hasOwn(HOLD_TEXT, w.crypto_hold) ? HOLD_TEXT[w.crypto_hold] : w.crypto_hold}</span>
+          )}
           {state === 'failed' && w.crypto_error && <span className="font-body-sm text-body-sm text-on-surface break-words">{w.crypto_error}</span>}
           {state === 'failed' && (
             <span className="font-body-sm text-body-sm text-on-surface-variant">
@@ -451,10 +475,14 @@ function WithdrawalCard({
             <button
               type="button"
               disabled={busy}
-              onClick={() => {
-                if (window.confirm('Retry this payout? Only do this if the explorer shows the earlier transaction never went through.')) {
-                  void action.run(w.id, 'admin_crypto_withdrawal', { p_withdrawal: w.id, p_action: 'retry' });
-                }
+              onClick={async () => {
+                const ok = await confirm({
+                  title: 'Retry this payout?',
+                  body: 'Only do this if the explorer shows the earlier transaction never went through, or the player is paid twice.',
+                  confirmLabel: 'Retry payout',
+                  danger: true,
+                });
+                if (ok) void action.run(w.id, 'admin_crypto_withdrawal', { p_withdrawal: w.id, p_action: 'retry' });
               }}
               className={`${BTN_QUIET} col-span-2`}
             >
@@ -474,11 +502,14 @@ function WithdrawalCard({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
+                onClick={async () => {
                   const what = network ? usdt(w.crypto_amount) : ghs(w.net_amount);
-                  if (window.confirm(`Mark ${what} to ${w.destination} as paid? Only once you have sent it yourself.`)) {
-                    void action.run(w.id, 'admin_review_withdrawal', { p_withdrawal: w.id, p_paid: true, p_payout_reference: payoutRef.trim() || null });
-                  }
+                  const ok = await confirm({
+                    title: `Mark ${what} as paid?`,
+                    body: `To ${w.destination}. Only once you have sent it yourself: the request closes and the player sees it as paid.`,
+                    confirmLabel: 'Mark as paid',
+                  });
+                  if (ok) void action.run(w.id, 'admin_review_withdrawal', { p_withdrawal: w.id, p_paid: true, p_payout_reference: payoutRef.trim() || null });
                 }}
                 className={state === null ? BTN_PRIMARY : BTN_QUIET}
               >

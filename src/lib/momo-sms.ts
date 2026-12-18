@@ -92,8 +92,10 @@ function senderOf(body: string): { name: string | null; phone: string | null } {
 export function parseMomoSms(sender: string, text: string): ParsedMomoSms {
   const body = text.replace(/\s+/g, ' ').trim();
   const outgoing = /\b(you have (sent|paid|withdrawn|transferred)|payment (made|sent) (for|to)|sent to|transfer to|withdrawal of|debited)\b/i.test(body);
+  // Airtime, bundles and data aren't money: a notice about them never pays a deposit.
+  const notMoney = /\b(airtime|bundle|data)\b/i.test(body);
   const incoming =
-    !outgoing && /\b(received|credited|cash ?in|payment received|deposit (of|received))\b/i.test(body);
+    !outgoing && !notMoney && /\b(received|credited|cash ?in|payment received|deposit (of|received))\b/i.test(body);
 
   const amount =
     toNumber(body.match(new RegExp(String.raw`(?:received|credited(?: with)?|cash ?in(?: of)?)\s*(?:for|of)?\s*${MONEY}`, 'i'))?.[1]) ??

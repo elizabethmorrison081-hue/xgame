@@ -7,7 +7,11 @@ import type { IconName } from '@/components/icon-names';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
 import { formatMoney, formatWhole, num } from '@/lib/money';
-import { Card, Chip, ErrorNote, Field, INPUT, Loading, Toggle, useLoad } from './admin-ui';
+import { SECTIONS, STATS_POLL_MS } from './admin-sections';
+import { BTN_PRIMARY, Card, Chip, ErrorNote, Field, INPUT, LiveSavedNote, Loading, Toggle, useLoad } from './admin-ui';
+import { StaleNote, useFormSync, type FormSync } from './ops-form-sync';
+import { LiveBetsCard } from './live-bets';
+import { GamesCatalogCard } from './ops-games-catalog';
 import { Num, obj, parse, text } from './settings-panel';
 
 type GameKey = 'aviator' | 'red_or_black' | 'bottle_flip';
@@ -70,40 +74,65 @@ const pct = (fraction: number) => `${Number((fraction * 100).toFixed(1))}%`;
 const fetchArgs = {};
 
 /**
- * Admin > Games: how hard each game is and what it pays, its real results, and the players online:
- * the real ones (only admins see them) and the crowd players are shown.
+ * Admin > Games: which games are on and their order, how hard each game is and what it pays,
+ * its real results, and the players online: the real ones (only admins see them) and the crowd
+ * players are shown. Everything reloads live; a form with unsaved edits keeps them.
  */
 export function GamesPanel() {
-  const { data, error, code, reload } = useLoad<AdminGames>('admin_games', fetchArgs);
+  // Rounds and players online send no signal, so the results load again every 15 s too.
+  const { data, error, code, reload } = useLoad<AdminGames>('admin_games', fetchArgs, true, { live: SECTIONS.games.live, pollMs: STATS_POLL_MS });
   // Which form was just saved; kept here because the form itself starts again from the saved values.
   const [saved, setSaved] = useState('');
+  const { formFor, done } = useFormSync();
   if (!data) {
-    if (code === 'database_not_ready') {
-      return <ErrorNote message="Paste the new SQL (20261107120000_plans_crowds_odds.sql) in the Supabase SQL editor to use this screen." />;
-    }
-    return error ? <ErrorNote message={error} /> : <Loading rows={3} />;
+    // The games list loads on its own, so it shows (and stays) while the rest loads.
+    return (
+      <div className="flex flex-col gap-space-md">
+        <GamesCatalogCard />
+        {code === 'database_not_ready' ? (
+          <ErrorNote message="Paste the new SQL (20261107120000_plans_crowds_odds.sql) in the Supabase SQL editor to set odds and stakes here." />
+        ) : error ? (
+          <ErrorNote message={error} />
+        ) : (
+          <Loading rows={3} />
+        )}
+      </div>
+    );
   }
   const onSaved = (id: string) => () => {
     setSaved(id);
     setTimeout(() => setSaved((c) => (c === id ? '' : c)), 2500);
+    done(id);
     reload();
   };
-  // Each form starts again from the saved values after a save.
-  const stamp = JSON.stringify(data.limits);
+  // A form starts again from the saved values when they change, unless it has unsaved edits.
+  const crowd = formFor('crowd', data.simulated_players);
   return (
     <div className="flex flex-col gap-space-md">
+      <GamesCatalogCard />
       <LiveNow online={data.online} shown={data.shown} />
-      {GAMES.map((g) => (
-        <GameCard
-          key={`${g.key}:${stamp}`}
-          game={g}
-          limits={data.limits}
-          results={data.results[g.key]}
-          saved={saved === g.key}
-          onSaved={onSaved(g.key)}
-        />
-      ))}
-      <CrowdCard key={JSON.stringify(data.simulated_players)} value={data.simulated_players} saved={saved === 'crowd'} onSaved={onSaved('crowd')} />
+      <LiveBetsCard />
+      {GAMES.map((g) => {
+        const { key, sync } = formFor(g.key, data.limits?.[g.key]);
+        return (
+          <GameCard
+            key={key}
+            game={g}
+            limits={data.limits}
+            results={data.results?.[g.key]}
+            saved={saved === g.key}
+            onSaved={onSaved(g.key)}
+            sync={sync}
+          />
+        );
+      })}
+      <CrowdCard
+        key={crowd.key}
+        value={data.simulated_players}
+        saved={saved === 'crowd'}
+        onSaved={onSaved('crowd')}
+        sync={crowd.sync}
+      />
       <p className="font-body-sm text-body-sm text-on-surface-variant/70 text-center">
         New odds apply from the next round. Every game shows players its win chance and what it pays.
       </p>
@@ -143,29 +172,61 @@ function GameCard({
   results,
   saved: done,
   onSaved,
+  sync,
 }: {
   game: GameInfo;
   limits: AdminGames['limits'];
   results: { today: Results; week: Results } | undefined;
   saved: boolean;
   onSaved: () => void;
+  sync: FormSync;
 }) {
-  const saved = obj(limits[game.key]);
-  const [min, setMin] = useState(text(saved.min));
-  const [max, setMax] = useState(text(saved.max));
-  const [win, setWin] = useState(text(Math.round(num(saved.win_chance, game.key === 'red_or_black' ? 0.5 : 0.48) * 1000) / 10));
-  const [payout, setPayout] = useState(text(num(saved.payout, game.key === 'red_or_black' ? 1.9 : 2)));
-  const [difficulty, setDifficulty] = useState<Difficulty>(isDifficulty(saved.difficulty) ? saved.difficulty : 'normal');
+  const saved = obj(limits?.[game.key]);
+  const [min, setMinRaw] = useState(text(saved.min));
+  const [max, setMaxRaw] = useState(text(saved.max));
+  const [win, setWinRaw] = useState(text(Math.round(num(saved.win_chance, game.key === 'red_or_black' ? 0.5 : 0.48) * 1000) / 10));
+  const [payout, setPayoutRaw] = useState(text(num(saved.payout, game.key === 'red_or_black' ? 1.9 : 2)));
+  const [difficulty, setDifficultyRaw] = useState<Difficulty>(isDifficulty(saved.difficulty) ? saved.difficulty : 'normal');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [changed, setChanged] = useState(false);
+  // Every edit marks the form as changed, so live updates leave it alone.
+  const edit =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      set(v);
+      if (!changed) {
+        setChanged(true);
+        sync.onEdit();
+      }
+    };
+  const setMin = edit(setMinRaw);
+  const setMax = edit(setMaxRaw);
+  const setWin = edit(setWinRaw);
+  const setPayout = edit(setPayoutRaw);
+  const setDifficulty = edit(setDifficultyRaw);
 
   const chance = parse(win) / 100;
   const pays = parse(payout);
   // What players get back on average, as a share of their stakes.
   const back = game.key === 'aviator' ? 2 * chance : chance * pays;
   const level = game.presets ? LEVELS.find((l) => game.presets![l] === parse(win)) : difficulty;
+  // The same limits as the server's check of game_limits.
+  const problem =
+    !Number.isFinite(parse(min)) || !Number.isFinite(parse(max))
+      ? 'Enter the smallest and biggest bet in GHS.'
+      : parse(min) < 5
+        ? 'The smallest bet must be at least 5 GHS.'
+      : parse(min) > parse(max)
+        ? 'The smallest bet cannot be more than the biggest.'
+        : !(chance >= 0.01 && chance <= 0.99)
+          ? 'The win chance must be from 1% to 99%.'
+          : game.payout && !(pays >= 1.01 && pays <= 100)
+            ? 'A win must pay from 1.01x to 100x.'
+            : '';
 
   async function save() {
+    if (problem) return;
     setBusy(true);
     setError('');
     const next = { ...obj(limits[game.key]), min: parse(min), max: parse(max), win_chance: Math.round(chance * 10000) / 10000 } as Record<string, unknown>;
@@ -257,22 +318,15 @@ function GameCard({
 
         {results && <ResultsRow results={results} />}
 
+        {changed && problem && <p className="font-body-sm text-body-sm text-error">{problem}</p>}
+        <StaleNote stale={sync.stale} onReload={sync.onReload} />
         <ErrorNote message={error} />
-        <div className="flex items-center gap-space-sm">
-          <button
-            type="submit"
-            disabled={busy}
-            className="h-10 px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
-          >
+        <div className="flex flex-wrap items-center gap-space-sm">
+          <button type="submit" disabled={busy || !changed || Boolean(problem)} className={BTN_PRIMARY}>
             {busy && <Icon name="progress_activity" className="text-[16px] animate-spin" />}
             Save {game.name}
           </button>
-          {done && (
-            <span role="status" className="flex items-center gap-1 font-label-md text-label-md text-primary">
-              <Icon name="check_circle" className="text-[16px]" />
-              Saved
-            </span>
-          )}
+          <LiveSavedNote show={done} />
         </div>
       </Card>
     </form>
@@ -326,14 +380,50 @@ function ResultsRow({ results }: { results: { today: Results; week: Results } })
   );
 }
 
-function CrowdCard({ value, saved: done, onSaved }: { value: AdminGames['simulated_players']; saved: boolean; onSaved: () => void }) {
-  const [enabled, setEnabled] = useState(value.enabled !== false);
-  const [min, setMin] = useState(text(value.min ?? 120));
-  const [max, setMax] = useState(text(value.max ?? 850));
+function CrowdCard({
+  value,
+  saved: done,
+  onSaved,
+  sync,
+}: {
+  value: AdminGames['simulated_players'];
+  saved: boolean;
+  onSaved: () => void;
+  sync: FormSync;
+}) {
+  const v = value ?? {};
+  const [enabled, setEnabledRaw] = useState(v.enabled !== false);
+  const [min, setMinRaw] = useState(text(v.min ?? 120));
+  const [max, setMaxRaw] = useState(text(v.max ?? 850));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [changed, setChanged] = useState(false);
+  const edit =
+    <T,>(set: (x: T) => void) =>
+    (x: T) => {
+      set(x);
+      if (!changed) {
+        setChanged(true);
+        sync.onEdit();
+      }
+    };
+  const setEnabled = edit(setEnabledRaw);
+  const setMin = edit(setMinRaw);
+  const setMax = edit(setMaxRaw);
+  // The same limits as the server: whole numbers, 0 ≤ fewest ≤ most ≤ 100,000.
+  const lo = parse(min);
+  const hi = parse(max);
+  const problem =
+    !Number.isInteger(lo) || !Number.isInteger(hi)
+      ? 'Use whole numbers.'
+      : lo < 0 || hi > 100_000
+        ? 'Use numbers from 0 to 100,000.'
+        : lo > hi
+          ? 'The fewest cannot be more than the most.'
+          : '';
 
   async function save() {
+    if (problem) return;
     setBusy(true);
     setError('');
     try {
@@ -379,22 +469,15 @@ function CrowdCard({ value, saved: done, onSaved }: { value: AdminGames['simulat
             <input type="number" inputMode="numeric" step="1" value={max} onChange={(e) => setMax(e.target.value)} className={INPUT} disabled={!enabled} />
           </Field>
         </div>
+        {changed && problem && <p className="font-body-sm text-body-sm text-error">{problem}</p>}
+        <StaleNote stale={sync.stale} onReload={sync.onReload} />
         <ErrorNote message={error} />
-        <div className="flex items-center gap-space-sm">
-          <button
-            type="submit"
-            disabled={busy}
-            className="h-10 px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md font-bold active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
-          >
+        <div className="flex flex-wrap items-center gap-space-sm">
+          <button type="submit" disabled={busy || !changed || Boolean(problem)} className={BTN_PRIMARY}>
             {busy && <Icon name="progress_activity" className="text-[16px] animate-spin" />}
             Save
           </button>
-          {done && (
-            <span role="status" className="flex items-center gap-1 font-label-md text-label-md text-primary">
-              <Icon name="check_circle" className="text-[16px]" />
-              Saved
-            </span>
-          )}
+          <LiveSavedNote show={done} />
         </div>
       </Card>
     </form>

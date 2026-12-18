@@ -1,43 +1,77 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
-import { rpc } from '@/lib/api';
-import { useRemote } from '@/lib/use-remote';
+import { onApiError } from '@/lib/api';
+import type { LiveTopic } from '@/lib/live';
+import { num } from '@/lib/money';
 import { AdminHome } from './admin-home';
+import { STATS_POLL_MS, toSection, type Overview, type Section } from './admin-sections';
+import { AdminShell } from './admin-shell';
+import { BTN_PRIMARY, ErrorNote, Loading, ReauthNotice, useLoad } from './admin-ui';
+import { AppContentPanel } from './app-panel';
+import { AuditPanel } from './audit-panel';
 import { CryptoPanel } from './crypto-panel';
-import { isSection, SECTIONS, type Overview, type Section } from './admin-sections';
-import { ErrorNote, usePoll } from './admin-ui';
+import { DepositSettingsPanel } from './deposit-settings-panel';
 import { DepositsPanel } from './deposits-panel';
 import { DevicesPanel } from './devices-panel';
 import { GamesPanel } from './games-panel';
 import { PlansPanel } from './plans-panel';
-import { PromosPanel } from './promos-panel';
-import { SettingsSection } from './settings-panel';
+import { RewardsPanel } from './rewards-panel';
+import { SecurityPanel } from './security-panel';
 import { SmsPanel } from './sms-panel';
 import { UsersPanel } from './users-panel';
+import { WithdrawRulesPanel } from './withdraw-rules-panel';
 import { WithdrawalsPanel } from './withdrawals-panel';
 
-const fetchOverview = () => rpc<Overview>('admin_overview');
+/** Changes that move the dashboard's numbers or the menu's counts. */
+const OVERVIEW_TOPICS: LiveTopic[] = ['withdrawals', 'deposits', 'sms', 'players', 'devices', 'orders', 'settings', 'games', 'crypto', 'promos'];
 
 /**
- * Admin dashboard. The start page shows what is waiting, today's numbers and a menu of every
- * section; a section opens on its own page (?s=withdrawals) with a way back, so the phone's back
- * button works too.
+ * The admin: a sidebar menu (a drawer on phones) and the open section, kept in the URL
+ * (/admin?s=withdrawals, and &player=<id> for one player) so links and the back button work.
+ * Everything reloads by itself when something changes on the server.
  */
 export function AdminDashboard() {
   const { profile } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const isAdmin = profile?.role === 'admin';
-  const { data: overview, error, errorCode, reload } = useRemote(fetchOverview, isAdmin);
-  usePoll(reload, 20_000);
+
+  // Any admin call refused because the session is too old: the admin logs in again first.
+  const [reauth, setReauth] = useState(false);
+  useEffect(
+    () =>
+      onApiError((code) => {
+        if (code === 'admin_reauth_required') setReauth(true);
+      }),
+    [],
+  );
 
   const raw = params.get('s');
-  const section: Section | null = isSection(raw) ? raw : null;
+  const section = toSection(raw);
   const player = params.get('player');
+
+  // Live, at most once a second (it is a big query). Figures with no signal of their own, like
+  // bets, load again every 15 s on the dashboard and every minute elsewhere (the menu's counts).
+  const {
+    data: overview,
+    error,
+    code: errorCode,
+    reload,
+  } = useLoad<Overview>('admin_overview', undefined, isAdmin, {
+    live: OVERVIEW_TOPICS,
+    debounceMs: 1000,
+    pollMs: section === null ? STATS_POLL_MS : 60_000,
+  });
+
+  // Old links: Support & security is now Sign-up & security.
+  useEffect(() => {
+    if (raw === 'support') router.replace('/admin?s=security');
+  }, [raw, router]);
 
   const open = useCallback(
     (next: Section | null, extra?: Record<string, string>) => {
@@ -49,102 +83,90 @@ export function AdminDashboard() {
   );
   const openPlayer = useCallback((id: string) => open('players', { player: id }), [open]);
 
-  if (profile && (!isAdmin || errorCode === 'forbidden')) {
+  // Still finding out who this is.
+  if (!profile) {
     return (
-      <div className="px-space-md py-space-lg">
-        <div className="rounded-lg bg-surface-container p-space-lg flex flex-col items-center gap-space-xs text-center">
+      <AdminShell current={null} overview={null}>
+        <Loading rows={3} />
+      </AdminShell>
+    );
+  }
+
+  if (!isAdmin || errorCode === 'forbidden') {
+    return (
+      <main className="w-full min-h-screen flex items-center justify-center px-space-md py-space-lg">
+        <div className="w-full max-w-sm rounded-lg bg-surface-container p-space-lg flex flex-col items-center gap-space-sm text-center">
           <Icon name="lock" className="text-[30px] text-on-surface-variant" />
           <p className="font-body-md text-body-md text-on-surface-variant">This screen is for XGAME admins only.</p>
+          <Link href="/" className={BTN_PRIMARY}>
+            Back to app
+          </Link>
         </div>
-      </div>
+      </main>
     );
   }
 
-  if (!section) {
-    return (
-      <div className="flex flex-col w-full max-w-3xl mx-auto px-space-md py-space-sm gap-space-md pb-12">
-        {error && !overview && <ErrorNote message={error} />}
-        <AdminHome overview={overview} onOpen={(s) => open(s)} onOpenPlayer={openPlayer} />
-      </div>
-    );
-  }
-
-  const info = SECTIONS[section];
-  const count = overview && info.badge ? info.badge(overview) : 0;
   let body: ReactNode;
-  switch (section) {
-    case 'withdrawals':
-      body = <WithdrawalsPanel onOpenPlayer={openPlayer} onChange={reload} />;
-      break;
-    case 'deposits':
-      body = <DepositsPanel onOpenPlayer={openPlayer} onChange={reload} />;
-      break;
-    case 'crypto':
-      body = <CryptoPanel onChange={reload} />;
-      break;
-    case 'sms':
-      body = <SmsPanel onOpenPlayer={openPlayer} onChange={reload} />;
-      break;
-    case 'players':
-      body = <UsersPanel selected={player} onSelect={(id) => (id ? openPlayer(id) : open('players'))} />;
-      break;
-    case 'devices':
-      body = <DevicesPanel onOpenPlayer={openPlayer} />;
-      break;
-    case 'games':
-      body = <GamesPanel />;
-      break;
-    case 'plans':
-      body = <PlansPanel />;
-      break;
-    case 'rewards':
-      body = (
-        <>
-          <SettingsSection groups={['rewards']} />
-          <PromosPanel />
-        </>
-      );
-      break;
-    case 'payments':
-      body = <SettingsSection groups={['momo', 'crypto']} />;
-      break;
-    case 'withdraw-rules':
-      body = <SettingsSection groups={['withdraw']} />;
-      break;
-    case 'support':
-      body = <SettingsSection groups={['support', 'security']} />;
-      break;
+  if (reauth || errorCode === 'admin_reauth_required') {
+    body = <ReauthNotice />;
+  } else {
+    switch (section) {
+      case null:
+        body = (
+          <>
+            {error && !overview && <ErrorNote message={error} />}
+            <AdminHome overview={overview} onOpen={open} onOpenPlayer={openPlayer} />
+          </>
+        );
+        break;
+      case 'audit':
+        body = <AuditPanel onOpenPlayer={openPlayer} />;
+        break;
+      case 'withdrawals':
+        body = <WithdrawalsPanel onOpenPlayer={openPlayer} onChange={reload} />;
+        break;
+      case 'deposits':
+        body = <DepositsPanel onOpenPlayer={openPlayer} onChange={reload} />;
+        break;
+      case 'sms':
+        body = <SmsPanel onOpenPlayer={openPlayer} onChange={reload} untrusted={num(overview?.untrusted_sms)} />;
+        break;
+      case 'crypto':
+        body = <CryptoPanel onChange={reload} />;
+        break;
+      case 'players':
+        body = <UsersPanel selected={player} onSelect={(id) => (id ? openPlayer(id) : open('players'))} />;
+        break;
+      case 'devices':
+        body = <DevicesPanel onOpenPlayer={openPlayer} />;
+        break;
+      case 'games':
+        body = <GamesPanel />;
+        break;
+      case 'plans':
+        body = <PlansPanel />;
+        break;
+      case 'rewards':
+        body = <RewardsPanel />;
+        break;
+      case 'withdraw-rules':
+        body = <WithdrawRulesPanel />;
+        break;
+      case 'payments':
+        body = <DepositSettingsPanel />;
+        break;
+      case 'security':
+        body = <SecurityPanel />;
+        break;
+      case 'app':
+        body = <AppContentPanel />;
+        break;
+    }
   }
 
   return (
-    <div className="flex flex-col w-full max-w-3xl mx-auto px-space-md py-space-sm gap-space-md pb-12">
-      <div className="flex flex-col gap-space-xs">
-        <button
-          type="button"
-          onClick={() => open(null)}
-          className="self-start h-8 pl-2 pr-3 rounded-full bg-surface-container text-secondary font-label-md text-label-md font-bold flex items-center gap-1 active:scale-95 transition-all"
-        >
-          <Icon name="arrow_back_ios_new" className="text-[14px]" />
-          Dashboard
-        </button>
-        <div className="flex items-start gap-space-sm">
-          <span className="w-10 h-10 shrink-0 rounded-full bg-surface-container-high text-primary flex items-center justify-center">
-            <Icon name={info.icon} className="text-[22px]" />
-          </span>
-          <div className="min-w-0">
-            <h1 className="flex items-center gap-1.5 font-headline-md text-headline-md text-on-surface">
-              {info.label}
-              {count > 0 && (
-                <span className="min-w-6 h-6 px-1.5 rounded-full bg-tertiary text-on-tertiary font-label-md text-label-md font-bold flex items-center justify-center">
-                  {count}
-                </span>
-              )}
-            </h1>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">{info.blurb}</p>
-          </div>
-        </div>
-      </div>
+    <AdminShell current={section ?? 'home'} overview={overview}>
       {body}
-    </div>
+    </AdminShell>
   );
 }

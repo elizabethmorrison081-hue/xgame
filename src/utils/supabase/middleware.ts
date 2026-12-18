@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { type NextRequest, NextResponse } from "next/server";
+import { safeNext } from "@/lib/safe-next";
 import { resilientFetch } from "./resilient-fetch";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -24,6 +25,8 @@ export const createClient = (request: NextRequest) => {
     supabaseKey!,
     {
       global: { fetch: resilientFetch },
+      // Auth cookies only travel over https in production.
+      cookieOptions: { secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" },
       cookies: {
         getAll() {
           return request.cookies.getAll()
@@ -73,10 +76,11 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (signedIn && AUTH_PAGES.includes(path)) {
+    // Back to where they were going (?next=), but only somewhere on this site.
     const url = request.nextUrl.clone();
-    const next = request.nextUrl.searchParams.get("next");
-    url.pathname = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
-    url.search = "";
+    const target = new URL(safeNext(request.nextUrl.searchParams.get("next"), request.nextUrl.origin), request.nextUrl.origin);
+    url.pathname = target.pathname;
+    url.search = target.search;
     return redirectKeepingCookies(url, response());
   }
 

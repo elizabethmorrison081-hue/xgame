@@ -5,7 +5,9 @@ import { Icon } from '@/components/icon';
 import { PlanCard } from '@/components/invest/plan-card';
 import { multiple, PLAN_ICONS, planIcon, TIER_TONE, TIERS, tierLabel, type PlanTier } from '@/components/invest/types';
 import { formatMoney, formatWhole, num } from '@/lib/money';
-import { BTN_DANGER, BTN_PRIMARY, BTN_QUIET, Card, Empty, ErrorNote, Field, INPUT, Loading, useAction, useLoad } from './admin-ui';
+import { SECTIONS } from './admin-sections';
+import { BTN_DANGER, BTN_PRIMARY, BTN_QUIET, Card, Empty, ErrorNote, Field, INPUT, Loading, useAction, useConfirm, useLoad } from './admin-ui';
+import { StaleNote } from './ops-form-sync';
 
 type Status = 'open' | 'soon' | 'hidden';
 
@@ -66,6 +68,9 @@ const NEW_PLAN: Draft = {
   sort: '0',
 };
 
+const NO_ARGS = {};
+const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+
 const toDraft = (p: AdminPlan): Draft => ({
   id: p.id,
   name: p.name,
@@ -100,7 +105,7 @@ const args = (d: Draft) => ({
  * what each has sold and still has to pay.
  */
 export function PlansPanel() {
-  const { data, error, code, reload } = useLoad<AdminPlan[]>('admin_plans');
+  const { data, error, code, reload } = useLoad<AdminPlan[]>('admin_plans', NO_ARGS, true, { live: SECTIONS.plans.live });
   const [editing, setEditing] = useState<Draft | null>(null);
 
   if (!data) {
@@ -124,6 +129,8 @@ export function PlansPanel() {
     owed: num(p.owed),
   }));
   const onSale = plans.filter((p) => p.status === 'open').length;
+  // The plan being edited as it is saved now, to tell when someone changed it meanwhile.
+  const latest = editing?.id ? plans.find((p) => p.id === editing.id) : undefined;
   const running = plans.reduce((n, p) => n + p.active, 0);
   const owed = plans.reduce((n, p) => n + p.owed, 0);
 
@@ -155,7 +162,9 @@ export function PlansPanel() {
 
       {editing && (
         <PlanEditor
+          key={editing.id ?? 'new'}
           draft={editing}
+          latest={latest ? toDraft(latest) : null}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -168,9 +177,24 @@ export function PlansPanel() {
 }
 
 function AdminPlanCard({ plan: p, onEdit, onChanged }: { plan: AdminPlan; onEdit: () => void; onChanged: () => void }) {
+  const confirm = useConfirm();
   const action = useAction(onChanged);
   const tone = TIER_TONE[p.tier] ?? TIER_TONE.primary;
-  const setStatus = (status: Status) => void action.run(`status:${status}`, 'admin_save_plan', args({ ...toDraft(p), status }));
+  const setStatus = async (status: Status) => {
+    if (p.status === 'open') {
+      const ok = await confirm({
+        title: `Stop selling ${p.name}?`,
+        body:
+          status === 'hidden'
+            ? 'Players no longer see it. Plans already bought keep paying.'
+            : 'Players still see it, but cannot buy it. Plans already bought keep paying.',
+        confirmLabel: status === 'hidden' ? 'Hide plan' : 'Stop sales',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await action.run(`status:${status}`, 'admin_save_plan', args({ ...toDraft(p), status }));
+  };
 
   return (
     <Card>
@@ -209,7 +233,9 @@ function AdminPlanCard({ plan: p, onEdit, onChanged }: { plan: AdminPlan; onEdit
             title={s.hint}
             aria-pressed={p.status === s.id}
             disabled={action.busy !== null}
-            onClick={() => p.status !== s.id && setStatus(s.id)}
+            onClick={() => {
+              if (p.status !== s.id) void setStatus(s.id);
+            }}
             className={`h-8 rounded-full font-label-md text-label-md font-semibold transition-all ${p.status === s.id ? (s.id === 'open' ? 'bg-primary text-on-primary' : 'bg-secondary-container text-on-secondary-container') : 'text-on-surface-variant'}`}
           >
             {action.busy === `status:${s.id}` ? '…' : s.label}
@@ -227,8 +253,9 @@ function AdminPlanCard({ plan: p, onEdit, onChanged }: { plan: AdminPlan; onEdit
           <button
             type="button"
             disabled={action.busy !== null}
-            onClick={() => {
-              if (window.confirm(`Delete ${p.name}? This can't be undone.`)) void action.run('delete', 'admin_delete_plan', { p_id: p.id });
+            onClick={async () => {
+              const ok = await confirm({ title: `Delete ${p.name}?`, body: "Nobody has bought it yet. This can't be undone.", confirmLabel: 'Delete plan', danger: true });
+              if (ok) void action.run('delete', 'admin_delete_plan', { p_id: p.id });
             }}
             className={BTN_DANGER}
           >
@@ -240,10 +267,27 @@ function AdminPlanCard({ plan: p, onEdit, onChanged }: { plan: AdminPlan; onEdit
   );
 }
 
-function PlanEditor({ draft: start, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: () => void }) {
-  const [d, setD] = useState(start);
+function PlanEditor({
+  draft: start,
+  latest,
+  onClose,
+  onSaved,
+}: {
+  draft: Draft;
+  /** The plan as saved now (null for a new plan). */
+  latest: Draft | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  // Until the first edit the form shows the plan as saved now, following live changes. After
+  // it, the edits stay, and a change saved elsewhere meanwhile is pointed out.
+  const saved = latest ?? start;
+  const [edit, setEdit] = useState<{ draft: Draft; from: Draft } | null>(null);
+  const d = edit?.draft ?? saved;
+  const changed = edit !== null && !sameDraft(edit.draft, edit.from);
+  const stale = edit !== null && latest !== null && !sameDraft(latest, edit.from);
   const action = useAction();
-  const set = (patch: Partial<Draft>) => setD((c) => ({ ...c, ...patch }));
+  const set = (patch: Partial<Draft>) => setEdit((e) => ({ draft: { ...(e?.draft ?? saved), ...patch }, from: e?.from ?? saved }));
   const price = parseFloat(d.price);
   const daily = parseFloat(d.daily);
   const days = parseInt(d.days, 10);
@@ -392,12 +436,13 @@ function PlanEditor({ draft: start, onClose, onSaved }: { draft: Draft; onClose:
           </div>
         )}
 
+        <StaleNote stale={stale} onReload={() => setEdit(null)} />
         <ErrorNote message={action.error} />
         <div className="grid grid-cols-2 gap-space-sm">
           <button type="button" onClick={onClose} className={BTN_QUIET}>
             Cancel
           </button>
-          <button type="submit" disabled={action.busy !== null} className={BTN_PRIMARY}>
+          <button type="submit" disabled={action.busy !== null || !valid || (d.id !== null && !changed)} className={BTN_PRIMARY}>
             {action.busy === 'save' && <Icon name="progress_activity" className="text-[16px] animate-spin" />}
             {d.id ? 'Save plan' : 'Create plan'}
           </button>

@@ -1,14 +1,17 @@
 'use client';
 
+import Link from 'next/link';
+import { useState, type ReactNode } from 'react';
 import { Icon } from '@/components/icon';
 import type { IconName } from '@/components/icon-names';
-import { formatMoney, formatWhole, num } from '@/lib/money';
-import { ago, Card, Loading } from './admin-ui';
-import { GROUPS, SECTIONS, type Overview, type Section } from './admin-sections';
+import type { LiveTopic } from '@/lib/live';
+import { formatMoney, formatWhole, num, parseTime } from '@/lib/money';
+import { STATS_POLL_MS, type Overview, type Section } from './admin-sections';
+import { ago, Card, Chip, ErrorNote, Loading, Toggle, useAction, useConfirm, useLoad, type ConfirmOptions } from './admin-ui';
 
 /**
- * The admin's start page: what is waiting for them, today's money in and out, and every
- * section of the dashboard grouped by what it is for.
+ * The admin's start page: what is waiting for them, the switches that change the whole app
+ * at once, and today's and all-time numbers. The sidebar opens everything else.
  */
 export function AdminHome({
   overview: o,
@@ -19,29 +22,51 @@ export function AdminHome({
   onOpen: (section: Section) => void;
   onOpenPlayer: (id: string) => void;
 }) {
-  if (!o) return <Loading rows={3} />;
+  if (!o) {
+    return (
+      <div className="flex flex-col gap-space-md">
+        <Loading rows={1} />
+        <SystemStatusCard />
+        <Loading rows={2} />
+      </div>
+    );
+  }
   const plural = (n: number, one: string, many: string) => `${formatWhole(n)} ${n === 1 ? one : many}`;
   type Todo = { n: number; text: string; section: Section; icon: IconName };
-  const todo = ([
-    {
-      n: num(o.pending_withdrawals),
-      text: `${plural(num(o.pending_withdrawals), 'withdrawal', 'withdrawals')} to pay (${formatMoney(num(o.pending_withdrawals_total))} GHS)`,
-      section: 'withdrawals',
-      icon: 'arrow_outward',
-    },
-    {
-      n: num(o.pending_deposits),
-      text: `${plural(num(o.pending_deposits), 'deposit', 'deposits')} to check`,
-      section: 'deposits',
-      icon: 'add_card',
-    },
-    {
-      n: num(o.unmatched_sms),
-      text: `${plural(num(o.unmatched_sms), 'payment SMS', 'payment SMS')} not matched to a deposit`,
-      section: 'sms',
-      icon: 'chat',
-    },
-  ] satisfies Todo[]).filter((t) => t.n > 0);
+  const todo = (
+    [
+      {
+        n: num(o.pending_withdrawals),
+        text: `${plural(num(o.pending_withdrawals), 'withdrawal', 'withdrawals')} to pay (${formatMoney(num(o.pending_withdrawals_total))} GHS)`,
+        section: 'withdrawals',
+        icon: 'arrow_outward',
+      },
+      {
+        n: num(o.crypto_attention),
+        text: `${plural(num(o.crypto_attention), 'USDT payout', 'USDT payouts')} held or failed`,
+        section: 'withdrawals',
+        icon: 'currency_bitcoin',
+      },
+      {
+        n: num(o.pending_deposits),
+        text: `${plural(num(o.pending_deposits), 'deposit', 'deposits')} to check`,
+        section: 'deposits',
+        icon: 'add_card',
+      },
+      {
+        n: num(o.unmatched_sms),
+        text: `${plural(num(o.unmatched_sms), 'payment SMS', 'payment SMS')} not matched to a deposit`,
+        section: 'sms',
+        icon: 'chat',
+      },
+      {
+        n: num(o.untrusted_sms),
+        text: `${plural(num(o.untrusted_sms), 'payment SMS', 'payment SMS')} from senders you don’t trust (last 7 days)`,
+        section: 'sms',
+        icon: 'shield',
+      },
+    ] satisfies Todo[]
+  ).filter((t) => t.n > 0);
   const gamesKept = num(o.bets_today) - num(o.wins_today);
   const paidOut = num(o.plan_income_today) + num(o.bonuses_today);
 
@@ -56,18 +81,20 @@ export function AdminHome({
             Nothing waiting. Deposits with the right pay code confirm themselves.
           </p>
         ) : (
-          todo.map((t) => (
-            <button
-              key={t.section}
-              type="button"
-              onClick={() => onOpen(t.section)}
-              className="flex items-center gap-space-sm rounded-lg bg-surface-container-high px-space-md py-space-sm text-left active:scale-[0.99] transition-all"
-            >
-              <Icon name={t.icon} className="text-[20px] text-tertiary" />
-              <span className="flex-1 font-body-md text-body-md text-on-surface">{t.text}</span>
-              <Icon name="chevron_right" className="text-[20px] text-on-surface-variant" />
-            </button>
-          ))
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-space-xs">
+            {todo.map((t) => (
+              <button
+                key={t.text}
+                type="button"
+                onClick={() => onOpen(t.section)}
+                className="flex items-center gap-space-sm rounded-lg bg-surface-container-high px-space-md py-space-sm text-left active:scale-[0.99] transition-all hover:bg-surface-container-highest"
+              >
+                <Icon name={t.icon} className="text-[20px] text-tertiary shrink-0" />
+                <span className="flex-1 min-w-0 font-body-md text-body-md text-on-surface">{t.text}</span>
+                <Icon name="chevron_right" className="text-[20px] text-on-surface-variant shrink-0" />
+              </button>
+            ))}
+          </div>
         )}
         {num(o.awaiting_deposits) > 0 && (
           <p className="font-body-sm text-body-sm text-on-surface-variant">
@@ -76,7 +103,10 @@ export function AdminHome({
         )}
       </Card>
 
-      {/* 2. Today in numbers */}
+      {/* 2. The switches for the whole app */}
+      <SystemStatusCard />
+
+      {/* 3. Today in numbers */}
       <section className="flex flex-col gap-space-xs">
         <h2 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider px-1">Today</h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-space-xs">
@@ -115,48 +145,16 @@ export function AdminHome({
         </div>
       </section>
 
-      {/* 3. Everything else, grouped */}
-      {GROUPS.map((group) => (
-        <section key={group.title} className="flex flex-col gap-space-xs">
-          <h2 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider px-1">{group.title}</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-space-xs">
-            {group.sections.map((id) => {
-              const s = SECTIONS[id];
-              const count = s.badge ? s.badge(o) : 0;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onOpen(id)}
-                  className="rounded-lg bg-surface-container p-space-sm flex items-center gap-space-sm text-left active:scale-[0.99] transition-all hover:bg-surface-container-high"
-                >
-                  <span className="w-10 h-10 shrink-0 rounded-full bg-surface-container-high text-primary flex items-center justify-center">
-                    <Icon name={s.icon} className="text-[20px]" />
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-center gap-1.5">
-                      <span className="font-label-lg text-label-lg text-on-surface font-bold truncate">{s.label}</span>
-                      {count > 0 && (
-                        <span className="min-w-5 h-5 px-1 rounded-full bg-tertiary text-on-tertiary font-label-sm text-[11px] font-bold flex items-center justify-center">
-                          {count > 99 ? '99+' : count}
-                        </span>
-                      )}
-                    </span>
-                    <span className="block font-body-sm text-[12px] leading-snug text-on-surface-variant">{s.blurb}</span>
-                  </span>
-                  <Icon name="chevron_right" className="text-[20px] text-on-surface-variant shrink-0" />
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ))}
-
       {/* 4. All time */}
       <section className="flex flex-col gap-space-xs">
         <h2 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider px-1">All time</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-space-xs">
-          <Stat label="Players" value={formatWhole(num(o.users))} note={num(o.suspended) ? `${formatWhole(num(o.suspended))} suspended` : undefined} onClick={() => onOpen('players')} />
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-space-xs">
+          <Stat
+            label="Players"
+            value={formatWhole(num(o.users))}
+            note={num(o.suspended) ? `${formatWhole(num(o.suspended))} suspended` : undefined}
+            onClick={() => onOpen('players')}
+          />
           <Stat label="Owed to players" value={formatMoney(num(o.wallets_total))} unit="GHS" note="Their wallet balances" />
           <Stat label="Deposited" value={formatMoney(num(o.deposited))} unit="GHS" />
           <Stat label="Withdrawn" value={formatMoney(num(o.withdrawn))} unit="GHS" note={`Fees ${formatMoney(num(o.fees))}`} />
@@ -170,6 +168,7 @@ export function AdminHome({
         </div>
       </section>
 
+      {/* 5. Newest players */}
       {o.recent_users.length > 0 && (
         <Card>
           <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Newest players</h2>
@@ -224,5 +223,282 @@ export function Stat({
     </button>
   ) : (
     <div className={className}>{body}</div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// System status: maintenance, sign-ups, withdrawals, deposits and each game, switched in one tap.
+
+type SystemStatus = {
+  maintenance: { enabled: boolean; message: string };
+  signups: { open: boolean; message: string };
+  withdrawals: { paused: boolean; openNow: boolean; nextOpenAt: number | null; pauseMessage: string };
+  deposits: { momo: boolean; crypto: boolean };
+  games: { slug: string; title: string; active: boolean }[];
+  livePlayers: number;
+};
+
+type Raw = Record<string, unknown>;
+const obj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/** admin_system_status(), read defensively: anything missing counts as the normal state. */
+function parseStatus(raw: unknown): SystemStatus {
+  const r = obj(raw);
+  const maintenance = obj(r.maintenance);
+  const signups = obj(r.signups);
+  const withdrawals = obj(r.withdrawals);
+  const deposits = obj(r.deposits);
+  const next = parseTime(withdrawals.next_open_at);
+  return {
+    maintenance: { enabled: maintenance.enabled === true, message: str(maintenance.message) },
+    signups: { open: signups.open !== false, message: str(signups.message) },
+    withdrawals: {
+      paused: withdrawals.paused === true,
+      openNow: withdrawals.open_now !== false,
+      nextOpenAt: Number.isFinite(next) ? next : null,
+      pauseMessage: str(withdrawals.pause_message),
+    },
+    deposits: { momo: deposits.momo !== false, crypto: deposits.crypto !== false },
+    games: (Array.isArray(r.games) ? r.games : [])
+      .map((g) => ({ slug: str(obj(g).slug), title: str(obj(g).title) || str(obj(g).slug), active: obj(g).active !== false }))
+      .filter((g) => g.slug !== ''),
+    livePlayers: num(r.live_players),
+  };
+}
+
+/** "Tue 08:00", in the admin's own time zone. */
+function dayAndTime(at: number) {
+  return new Date(at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+type SwitchRow = {
+  id: string;
+  icon: IconName;
+  label: string;
+  /** Where the full settings for it are. */
+  href: string;
+  on: boolean;
+  /** One line under the label, for on and off. */
+  note: (on: boolean) => ReactNode;
+  /** Shown with an amber edge: something players can't do right now. */
+  warn: (on: boolean) => boolean;
+  /** Database function and arguments that switch it. */
+  call: (next: boolean) => [string, Raw];
+  /** Asked first when switching to this value. */
+  ask?: (next: boolean) => ConfirmOptions | undefined;
+};
+
+const STATUS_TOPICS: LiveTopic[] = ['settings', 'games'];
+
+function SystemStatusCard() {
+  // Polled for the players online now, which sends no signal.
+  const status = useLoad<unknown>('admin_system_status', undefined, true, { live: STATUS_TOPICS, pollMs: STATS_POLL_MS });
+  const action = useAction(status.reload);
+  const confirm = useConfirm();
+  // A switch the admin just flipped shows its new state until the next load arrives.
+  const [flipped, setFlipped] = useState<{ from: unknown; values: Record<string, boolean> }>({ from: null, values: {} });
+
+  if (status.code === 'database_not_ready') {
+    return (
+      <p className="flex items-start gap-1.5 rounded-lg bg-surface-container px-space-md py-space-sm font-body-sm text-body-sm text-on-surface-variant">
+        <Icon name="info" className="text-[18px] shrink-0" />
+        Quick switches for maintenance, sign-ups, withdrawals and games appear here once the newest database update is installed.
+      </p>
+    );
+  }
+  if (!status.data) return status.error ? <ErrorNote message={status.error} /> : <Loading rows={1} />;
+
+  const data = status.data;
+  const s = parseStatus(data);
+  const value = (id: string, actual: boolean) => {
+    if (action.busy === id) return !actual;
+    return flipped.from === data && id in flipped.values ? flipped.values[id] : actual;
+  };
+
+  async function flip(row: SwitchRow, next: boolean) {
+    if (action.busy) return;
+    const question = row.ask?.(next);
+    if (question && !(await confirm(question))) return;
+    const [fn, args] = row.call(next);
+    const done = await action.run<unknown>(row.id, fn, args);
+    if (done !== null) setFlipped((f) => ({ from: data, values: { ...(f.from === data ? f.values : {}), [row.id]: next } }));
+  }
+
+  const setSwitch = (name: string) => (next: boolean): [string, Raw] => ['admin_set_switch', { p_switch: name, p_on: next }];
+  const w = s.withdrawals;
+  const switches: SwitchRow[] = [
+    {
+      id: 'maintenance',
+      icon: 'construction',
+      label: 'Maintenance mode',
+      href: '/admin?s=app',
+      on: s.maintenance.enabled,
+      note: (on) => (on ? 'On · players see the maintenance screen' : 'Off · the app is open'),
+      warn: (on) => on,
+      call: setSwitch('maintenance'),
+      ask: (next) =>
+        next
+          ? {
+              title: 'Turn on maintenance mode?',
+              body: (
+                <>
+                  <p>
+                    Players see the maintenance screen and can&apos;t start new bets, deposits or withdrawals until you turn it off. Bets already
+                    in the air can still be cashed out, and payments already started can still be finished or cancelled. Admins keep working.
+                  </p>
+                  <p className="mt-2">
+                    {s.maintenance.message
+                      ? `Players will see: “${s.maintenance.message}”`
+                      : 'Players will see the standard message. You can write your own in App & content.'}
+                  </p>
+                </>
+              ),
+              confirmLabel: 'Turn on',
+              danger: true,
+            }
+          : undefined,
+    },
+    {
+      id: 'signups',
+      icon: 'person_add',
+      label: 'Sign-ups',
+      href: '/admin?s=security',
+      on: s.signups.open,
+      note: (on) => (on ? 'Open · new players can join' : 'Paused · nobody new can sign up'),
+      warn: (on) => !on,
+      call: setSwitch('signups'),
+      ask: (next) =>
+        next
+          ? undefined
+          : {
+              title: 'Pause sign-ups?',
+              body: "New players can't create an account until you open sign-ups again. Everyone else can still log in and play.",
+              confirmLabel: 'Pause sign-ups',
+              danger: true,
+            },
+    },
+    {
+      id: 'withdrawals',
+      icon: 'arrow_outward',
+      label: 'Withdrawals',
+      href: '/admin?s=withdraw-rules',
+      on: !w.paused,
+      note: (on) =>
+        !on
+          ? `Paused${w.pauseMessage ? ` · “${w.pauseMessage}”` : ' · new requests are refused'}`
+          : w.openNow
+            ? 'Allowed · open now'
+            : `Allowed · closed${w.nextOpenAt ? ` until ${dayAndTime(w.nextOpenAt)}` : ' right now'}`,
+      warn: (on) => !on,
+      call: setSwitch('withdrawals'),
+      ask: (next) =>
+        next
+          ? undefined
+          : {
+              title: 'Pause withdrawals?',
+              body: 'Every new withdrawal request is refused until you allow them again. Requests already waiting stay in Withdrawals for you.',
+              confirmLabel: 'Pause withdrawals',
+              danger: true,
+            },
+    },
+    {
+      id: 'deposits_momo',
+      icon: 'add_card',
+      label: 'MoMo deposits',
+      href: '/admin?s=payments',
+      on: s.deposits.momo,
+      note: (on) => (on ? 'On' : "Off · players can't start MoMo deposits"),
+      warn: (on) => !on,
+      call: setSwitch('deposits_momo'),
+      ask: (next) =>
+        next
+          ? undefined
+          : {
+              title: 'Turn off MoMo deposits?',
+              body: "Players can't start new mobile money deposits. Payments already on their way can still be confirmed.",
+              confirmLabel: 'Turn off',
+              danger: true,
+            },
+    },
+    {
+      id: 'deposits_crypto',
+      icon: 'currency_bitcoin',
+      label: 'Crypto deposits',
+      href: '/admin?s=payments',
+      on: s.deposits.crypto,
+      note: (on) => (on ? 'On' : "Off · players can't start crypto deposits"),
+      warn: (on) => !on,
+      call: setSwitch('deposits_crypto'),
+      ask: (next) =>
+        next
+          ? undefined
+          : {
+              title: 'Turn off crypto deposits?',
+              body: "Players can't start new crypto deposits. Transfers already on their way are still credited.",
+              confirmLabel: 'Turn off',
+              danger: true,
+            },
+    },
+  ];
+  const games: SwitchRow[] = s.games.map((g) => ({
+    id: `game:${g.slug}`,
+    icon: 'sports_esports',
+    label: g.title,
+    href: '/admin?s=games',
+    on: g.active,
+    note: (on) => (on ? 'On' : "Paused · players can't start new rounds"),
+    warn: (on) => !on,
+    call: (next) => ['admin_update_game', { p_slug: g.slug, p_active: next }],
+    ask: (next) =>
+      next
+        ? undefined
+        : {
+            title: `Turn off ${g.title}?`,
+            body: "Players can't start new rounds. Rounds already running finish normally.",
+            confirmLabel: 'Turn off',
+            danger: true,
+          },
+  }));
+
+  const list = (rows: SwitchRow[]) => (
+    <ul className="grid grid-cols-1 md:grid-cols-2 gap-space-xs">
+      {rows.map((row) => {
+        const on = value(row.id, row.on);
+        const warn = row.warn(on);
+        return (
+          <li
+            key={row.id}
+            className={`flex items-center gap-space-sm rounded-lg bg-surface-container-high px-space-md py-space-sm min-w-0 ${warn ? 'ring-1 ring-tertiary/60' : ''}`}
+          >
+            <Icon name={row.icon} className={`text-[20px] shrink-0 ${warn ? 'text-tertiary' : 'text-on-surface-variant'}`} />
+            <div className="flex-1 min-w-0">
+              <Link href={row.href} className="block w-fit max-w-full truncate font-label-lg text-label-lg text-on-surface hover:underline underline-offset-2">
+                {row.label}
+              </Link>
+              <p className={`font-body-sm text-body-sm break-words ${warn ? 'text-tertiary' : 'text-on-surface-variant'}`}>{row.note(on)}</p>
+            </div>
+            <Toggle checked={on} onChange={(next) => void flip(row, next)} label={row.label} disabled={action.busy !== null} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-space-sm">
+        <h2 className="font-label-lg text-label-lg text-on-surface font-bold">System status</h2>
+        <Chip tone={s.livePlayers > 0 ? 'good' : 'muted'}>{formatWhole(s.livePlayers)} playing now</Chip>
+      </div>
+      {list(switches)}
+      {games.length > 0 && (
+        <>
+          <h3 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider px-1 pt-1">Games</h3>
+          {list(games)}
+        </>
+      )}
+      <ErrorNote message={action.error} />
+    </Card>
   );
 }

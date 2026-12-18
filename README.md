@@ -15,8 +15,12 @@ online" below); admins always see the real numbers.
    `XGAME-` invite codes; old `APEX-` invite codes keep working), `20261103180000_payments_admin.sql`
    (MoMo SMS deposits, withdrawal rules, the admin dashboard), `20261104120000_house_edge.sql`,
    `20261107120000_plans_crowds_odds.sql` (game odds, the simulated crowd, investment plans) and
-   `20261108120000_crypto_auto.sql` (automatic USDT, off until you turn it on). Paste a new
-   migration before deploying the app that needs it.
+   `20261108120000_crypto_auto.sql` (automatic USDT, off until you turn it on) and
+   `20261205120000_admin_control.sql` (the admin control centre, live updates and the security
+   fixes; see "Admin control" below). Paste a new migration before deploying the app that needs it,
+   except `admin_control`: deploy the app first, then paste it (until then the new admin controls
+   say "Needs the latest database update"). Until it is pasted, the MoMo SMS holes it closes stay
+   open on the live site, so paste it soon after the deploy.
 3. **Add the server key.** Supabase Dashboard → Project Settings → API Keys → Secret keys, and put it in
    `.env.local` as `SUPABASE_SECRET_KEY=...` (see `.env.example`). It stays on the server; sign-up,
    the device check and Bottle Flip need it.
@@ -30,13 +34,9 @@ online" below); admins always see the real numbers.
    update public.profiles set role = 'admin' where phone = '+233241234567';
    ```
    **Admin** then appears on your Profile screen.
-7. Set where players pay (until these are set, the payment methods show as unavailable):
-   ```sql
-   update public.app_settings set value = '{"mtn": {"number": "0240000000", "name": "XGAME Ltd"},
-     "telecel": {"number": "", "name": ""}, "at": {"number": "", "name": ""}}' where key = 'momo_accounts';
-   update public.app_settings set value = '{"TRC20": "T...", "BEP20": "", "ERC20": "", "BTC": ""}'
-     where key = 'crypto_addresses';
-   ```
+7. Set where players pay: Admin > Deposit settings > **MoMo deposit accounts** (add as many
+   numbers as you like, on any network) and the crypto addresses. Until there is a MoMo account in
+   use, mobile money deposits are refused as unavailable.
 
 Promo codes: `insert into public.promo_codes (code, reward, max_redemptions) values ('XGAME10', 10, 500);`
 
@@ -50,7 +50,7 @@ Promo codes: `insert into public.promo_codes (code, reward, max_redemptions) val
 | `/team` | My Team: refer & earn, reached only from the Home dashboard |
 | `/games/aviator`, `/games/red-or-black`, `/games/bottle-flip` | The playable games, with real stakes |
 | `/deposit`, `/withdraw`, `/profile`, `/about`, `/support` | Pushed screens |
-| `/admin` | Admin dashboard (admins only): what is waiting (withdrawals to pay, deposits to check), today's money in and out, and a section each for withdrawals, deposits, payment SMS, players, devices, games, investment plans, rewards and settings (`/admin?s=games`, ...) |
+| `/admin` | Admin dashboard (admins only), with a left sidebar (a drawer on phones) in five groups: **Overview** (dashboard, activity log), **Money** (withdrawals, deposits, payment SMS, crypto wallets), **Players** (players, devices), **Play & earn** (games, investment plans, rewards & tasks) and **Rules & settings** (withdrawal rules, deposit settings, sign-up & security, app & content). Sections open with `/admin?s=<id>` (old `?s=support` links open sign-up & security). |
 
 Signed-out visitors can open `/login`, `/signup`, `/about` and `/support`; everything else redirects
 to `/login` (`src/proxy.ts`).
@@ -107,8 +107,10 @@ The ledger is in cedis (GHS); players see their own currency (see below). Every 
 through one SQL function that also writes the ledger (`wallet_transactions`), and the wallet updates
 live in the app via Supabase Realtime.
 
-- **Deposits**: MoMo requests show your merchant number and a reference; the player pays and enters
-  the transaction ID. Crypto shows your address as a QR code; the player enters the USD value and
+- **Deposits**: players see two options, **Mobile Money** (one card for MTN, Telecel and AT) and
+  **Crypto**. Each MoMo request is given one of the admin's accounts in use at random
+  (`momo_deposit_accounts`, private: players only ever see the one on their request) with a short
+  reference; the player pays it from any network and, if needed, enters the transaction ID. Crypto shows your address as a QR code; the player enters the USD value and
   transaction hash. An admin checks the payment and approves it, which credits the wallet once.
   Setting `status = 'completed'` in the table editor does the same. With automatic USDT on (below),
   each player gets their own TRC-20 and BEP-20 address instead, and deposits credit themselves.
@@ -117,9 +119,14 @@ live in the app via Supabase Realtime.
   (`withdraw_requires_deposit`).
 - **Games** are settled in the database: Aviator rounds are shared by all players, with the crash
   point hidden until the plane flies away; Red or Black is won with the game's win chance and shows
-  a card of the colour that came up; Bottle Flip replays the player's swipe on the server.
+  a card of the colour that came up; Bottle Flip replays the player's swipe on the server. If that
+  answer is slow, the bottle keeps teetering ("Checking the landing…") until it comes, so it never
+  looks settled one way and then goes the other; after 20 s the round ends without a result and the
+  result is shown under the stake when it arrives.
+- **Stakes**: every game takes at least 5 GHS (the admin-control migration raises smaller
+  minimums, and Admin > Games refuses less).
 - **Game odds** (Admin > Games, the `game_limits` setting): each game has a win chance, the same for
-  every player and stake, and the games show it to players with what a win pays.
+  every player and stake. Players see what a win pays (Bottle Flip and Red or Black also show the chance).
   - Aviator: the chance a round flies past 2x (default 48.5%). Crash points are 2c / (1 − u), so the
     plane reaches any x with a chance of 2c / x and players get back 2c of their stakes on average.
   - Red or Black: the chance a guess is right (default 50%) and what it pays (default 1.9×).
@@ -129,7 +136,16 @@ live in the app via Supabase Realtime.
 
   The difficulty buttons fill in the win chance for Aviator and Red or Black. The screen shows what
   players get back on average and warns when the house would lose money.
-- **Free Money**: daily check-in streak, daily tasks counted from real rounds, promo codes.
+- **Bets right now** (Admin > Games, `admin_live_bets`, every 2 s): real players' money only. Aviator:
+  the round in progress (total bet, bets and players, cashed out so far, biggest bet; its crash point
+  only once it has crashed), bets waiting for the next round and the last 10 rounds with what the
+  house kept. Red or Black and Bottle Flip: bet and paid out in the last 5 minutes and 24 hours.
+- **Free Money**: daily check-in streak, daily tasks counted from real rounds, promo codes. From 1
+  December to 6 January (the player's clock) the check-in is shown as the **Christmas Daily Reward**
+  with a light festive look (`src/components/festive`, the photos in `src/assets/art/christmas-*.jpg`,
+  a light snowfall that stops for reduced motion); it switches off by itself. The admin-control
+  migration changes the check-in amounts to 1, 2, 3, 4, 5, 6, 7 GHS (+1 each day) only if they were
+  still the original 1, 2, 3, 5, 8, 10, 20.
 - **My Team**: a referred friend qualifies after a deposit and one game round; every 10 qualified
   friends unlock the bonus.
 - **Invest** (as in Kinetic): the admin creates plans in Admin > Investment plans: a price, a daily
@@ -138,6 +154,61 @@ live in the app via Supabase Realtime.
   price from their balance and get the daily income every 24 hours after buying, for the plan's days
   (a scheduled job with pg_cron every minute, or when the player next opens Invest). Editing a plan
   changes it for new buyers only. The old staking pools take no new stakes.
+
+## Admin control
+
+Everything an admin changes reaches admins and players at once, without a reload, and every change
+is written to the activity log.
+
+- **Live updates.** Database triggers add a row to `live_topics` (what changed: settings, games,
+  withdrawals, ...) or `live_user_signals` (one player's own data) and the app listens to them
+  through Supabase Realtime (`src/lib/live.ts`). Players only hear public topics and their own
+  signals; signed-out visitors don't listen. Old rows are cleaned up every 10 minutes
+  (`xgame-live-cleanup` pg_cron job).
+- **Quick switches** on the dashboard: maintenance mode, sign-ups, withdrawals, MoMo and crypto
+  deposits, and each game. During **maintenance** players see a maintenance screen, but can still
+  cash out an Aviator bet that is in the air and finish or cancel an open deposit or withdrawal;
+  admins keep the app with a strip saying maintenance is on. An **announcement** banner (with tone
+  and link) shows on every screen.
+- **Withdrawal rules** (Admin > Withdrawal rules) apply the moment they are saved: pause with a
+  message, per-method switches, limits, hours, cooldown, account age, open requests, play-through,
+  and a hold of `payout_change_hold_hours` (24 h by default) after a player changes their payout
+  account to a new destination. Players see why they can't withdraw and when they can.
+- **Per-player controls** (Admin > Players): hold withdrawals or play (with a message the player
+  sees), sign out everywhere, set a temporary password (shown once), rename, tier, give a bonus,
+  adjust the wallet, clear the payout account, release devices, role and suspension, the player's
+  plans and their history in the activity log.
+- **Activity log**: every admin action and every direct edit in the Supabase table/SQL editor
+  (actor "sql") to settings, roles, holds and games, with before and after. Secrets are masked.
+- **The owner.** The oldest admin is the owner (`owner_id`, Admin > Sign-up & security). Other
+  admins can't sign out, hold, suspend, demote or change the wallet of an admin while an owner is
+  set; only the owner can hand ownership on.
+- **Admin sessions** expire after `admin_security.session_hours` (12 by default): the admin is
+  asked to log in again. "Sign out everywhere" and suspension end the player's sessions at once,
+  including what Row Level Security lets an old token read.
+
+### MoMo SMS safety
+
+- Only SMS from **trusted senders** (Admin > Deposit settings, `momo_senders`; never a phone number
+  or "unknown") can confirm a deposit. Others are kept as ignored, "untrusted sender", and the
+  Payment SMS screen shows how many there are. Restoring one needs the sender trusted first.
+- Airtime, bundle and data notices are never read as money received, and a phone number typed as a
+  transaction ID can't claim a payment.
+- A payment from another network is matched by name only when the payer's phone matches, the name
+  has two or more words and no other open deposit has the same amount; otherwise it waits for an
+  admin.
+- `momo_match.auto_max`: payments above it are linked but wait for an admin to approve.
+- Promo codes: 10 wrong codes in an hour locks the player out of trying for a while.
+
+### Web security
+
+- Content Security Policy and the usual security headers (`next.config.ts`); `connect-src` follows
+  `NEXT_PUBLIC_SUPABASE_URL`.
+- Secure, SameSite=Lax auth cookies in production; `/login?next=` only goes to pages on this site
+  (`src/lib/safe-next.ts`); API routes refuse cross-site requests.
+- `MOMO_WEBHOOK_SECRET` and `CRYPTO_CRON_SECRET` must be at least 32 characters (shorter ones are
+  refused with 503). Send the MoMo secret in the `X-Webhook-Secret` header;
+  `MOMO_WEBHOOK_HEADER_ONLY=1` stops accepting `?secret=`.
 
 ## Automatic USDT (TRC-20 and BEP-20)
 
@@ -247,8 +318,9 @@ switch on once `support_contacts` is filled in.
 - `npm run dev`, `npm run build`, `npm run start`, `npm run lint`
 - `npm run test:db`: runs the migration in an in-process Postgres and checks sign-up and device
   rules, RLS, the ledger, games and their odds, rewards, referrals, payments, investment plans, the
-  simulated crowd, the admin dashboard, the game list and automatic USDT with admin approval (94
-  checks).
+  simulated crowd, the admin dashboard, the game list, automatic USDT with admin approval, and the
+  admin control migration: live signals, switches, holds, sessions, the owner guard, MoMo SMS safety
+  and the activity log (126 checks).
 - `npm run test:crypto`: the automatic USDT jobs against the migrations and a simulated chain
   (add `-- --live` to also read TRON and BNB Smart Chain; nothing is sent).
 - `npm run test:money`: amounts in each player's currency (add `-- --live` to read today's rates).

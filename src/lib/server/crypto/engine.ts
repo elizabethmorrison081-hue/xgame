@@ -72,7 +72,9 @@ export type NetworkReport = {
 
 export type TickReport = { ok: boolean; error?: string; networks: Partial<Record<Network, NetworkReport | { skipped: string }>> };
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
+// Error texts are kept for the admin to read; an RPC URL in them can carry the provider's key.
+const message = (err: unknown) =>
+  (err instanceof Error ? err.message : String(err)).replace(/\b(?:https?|wss?):\/\/[^\s"'`<>)\]},]+/gi, '<url>').slice(0, 300);
 const newReport = (): NetworkReport => ({ scanned: 0, credited: 0, paid: 0, sent: 0, failed: 0, sweeps: 0, swept: 0, notes: [], errors: [] });
 const micro = (v: number | string) => toMicro(String(v));
 const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);

@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { useApp } from '@/components/app/app-provider';
+import { useLive } from '@/lib/live';
 import { useRemote } from '@/lib/use-remote';
 import { createClient } from '@/utils/supabase/client';
 
@@ -14,8 +15,9 @@ const COLUMNS: Record<'deposits' | 'withdrawals', string> = {
 };
 
 /**
- * The player's latest rows from `table` (RLS limits them to their own), kept live with
- * Supabase Realtime so status changes made by an admin show up straight away.
+ * The player's latest rows from `table` (RLS limits them to their own), loaded again whenever
+ * the server signals that something of theirs changed, so status changes made by an admin show
+ * up straight away.
  */
 export function useOwnRows<T extends { id: string }>(table: 'deposits' | 'withdrawals', limit = 10) {
   const { profile } = useApp();
@@ -30,19 +32,12 @@ export function useOwnRows<T extends { id: string }>(table: 'deposits' | 'withdr
     return (data ?? []) as unknown as T[];
   }, [table, limit]);
 
-  const { data: rows, reload, update } = useRemote(fetchRows, Boolean(profile));
+  const enabled = Boolean(profile);
+  const { data: rows, reload, update } = useRemote(fetchRows, enabled);
 
-  useEffect(() => {
-    if (!profile) return;
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`${table}:${profile.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table, filter: `user_id=eq.${profile.id}` }, () => reload())
-      .subscribe();
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [profile, table, reload]);
+  useLive('me', () => {
+    if (enabled) reload();
+  });
 
   /** Puts a row the app just created or changed at the top without waiting. */
   const upsert = useCallback(

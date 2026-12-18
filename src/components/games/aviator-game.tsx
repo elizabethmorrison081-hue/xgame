@@ -3,16 +3,19 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import aviatorSky from '@/assets/art/aviator-sky.svg';
+import { AnnouncementBanner } from '@/components/app/announcement-banner';
 import { useApp, useMoney } from '@/components/app/app-provider';
 import { BrandMark } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
 import type { IconName } from '@/components/icon-names';
 import { rpc } from '@/lib/api';
-import { ApiError, friendlyMessage } from '@/lib/errors';
+import { ApiError, errorCode, friendlyMessage } from '@/lib/errors';
 import { num } from '@/lib/money';
 import { playSound, setSoundSettings, useMusic, usePreloadSounds, useSoundSettings, type Playing } from '@/lib/sound';
 import { AVIATOR, AVIATOR_MUSIC, AVIATOR_PRELOAD } from './game-sounds';
+import { PausedNotice } from './paused-notice';
 import { StakeInput } from './stake-input';
+import { useGamePause } from './use-games-catalog';
 
 // Rounds run on the server and are shared by every player. The multiplier grows as
 // e^(0.09 t) with t in seconds (2x after ~7.7 s). The crash point stays on the server until
@@ -107,14 +110,23 @@ const START_SLOT: SlotState = { amount: null, tab: 'bet', autoBet: false, autoCa
 export function AviatorGame() {
   const { profile, balance, setBalance, online, settings, money } = useApp();
   const limits = settings.gameLimits.aviator;
+  // Paused by an admin, play on hold or maintenance: no new bets; rounds keep flying and bets
+  // already placed can cash out.
+  const { paused, reason, holdReason, recheck } = useGamePause('aviator');
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [myHistory, setMyHistory] = useState<HistoryBet[] | null>(null);
   const [state, setState] = useState<AviatorState | null>(null);
   const [frame, setFrame] = useState<Frame>({ phase: 'waiting', waitLeft: 1, flightMs: 0, crashedMs: 0, multiplier: 1 });
   const [slotState, setSlots] = useState<SlotState[]>([START_SLOT, START_SLOT]);
+  // Paused: auto bet stops (as when a bet is refused), so it doesn't start betting by itself later.
+  const [pausedBefore, setPausedBefore] = useState(paused);
+  if (pausedBefore !== paused) {
+    setPausedBefore(paused);
+    if (paused) setSlots((all) => all.map((s) => (s.autoBet ? { ...s, autoBet: false } : s)));
+  }
   // Stakes not set yet: a round amount in the player's currency, about 1 cedi.
-  const startAmount = Math.min(limits.max, Math.max(limits.min, money.toGhs(money.nice(1))));
+  const startAmount = Math.min(limits.max, Math.max(limits.min, money.toGhs(money.nice(5))));
   const slots = useMemo<SlotSettings[]>(
     () => slotState.map((s) => ({ ...s, amount: s.amount ?? startAmount })),
     [slotState, startAmount],
@@ -285,17 +297,19 @@ export function AviatorGame() {
       } catch (err) {
         showToast(friendlyMessage(err), 'error');
         if (settingsForSlot.autoBet) setSlots((all) => all.map((s, i) => (i === slot ? { ...s, autoBet: false } : s)));
+        // Paused or put on hold while this page was open: show it straight away.
+        if (errorCode(err) === 'game_paused' || errorCode(err) === 'play_held') recheck();
       } finally {
         setPending((p) => (slot === 0 ? [false, p[1]] : [p[0], false]));
         pollNow.current();
       }
     },
-    [setBalance, showToast],
+    [setBalance, showToast, recheck],
   );
 
   // Auto bet: place the panel's bet once at the start of each round's betting window.
   useEffect(() => {
-    if (!state || state.round.phase !== 'waiting') return;
+    if (!state || state.round.phase !== 'waiting' || paused) return;
     ([0, 1] as const).forEach((slot) => {
       if (slot === 1 && !showSecond) return;
       const settingsForSlot = slots[slot];
@@ -304,11 +318,11 @@ export function AviatorGame() {
       autoBetRound.current[slot] = state.round.id;
       void placeBet(slot);
     });
-  }, [state, slots, showSecond, placeBet]);
+  }, [state, slots, showSecond, placeBet, paused]);
 
   async function pressMain(slot: 0 | 1) {
     const bet = liveBet(slot);
-    if (!bet) return placeBet(slot);
+    if (!bet) return paused ? undefined : placeBet(slot);
     setPending((p) => (slot === 0 ? [true, p[1]] : [p[0], true]));
     try {
       if (bet.status === 'placed' && frame.phase === 'flying') {
@@ -357,12 +371,11 @@ export function AviatorGame() {
   const cashedCount = Math.max(cashedBets.length, num(state?.bets_cashed, cashedBets.length));
   const totalWin = state?.bets_win === undefined ? cashedBets.reduce((sum, b) => sum + num(b.payout), 0) : num(state.bets_win);
   const playersOnline = online.games.aviator ?? 0;
-  const winChance = num(state?.win_chance, limits.winChance);
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col pb-8">
       {/* Top bar */}
-      <header className="sticky top-0 z-40 bg-surface-container-low pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.4)]">
+      <header className="sticky top-[var(--app-strip,0px)] z-40 bg-surface-container-low pt-safe shadow-[0_4px_20px_rgba(0,0,0,0.4)]">
         <div className="h-12 px-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Link href="/games" aria-label="Back to games" className="w-7 h-7 -ml-1 flex items-center justify-center text-white/60">
@@ -418,6 +431,8 @@ export function AviatorGame() {
           </div>
         )}
       </header>
+
+      <AnnouncementBanner className="px-2 pt-2" />
 
       {/* Previous round multipliers */}
       <div className="flex items-center gap-2 px-3 py-2">
@@ -510,6 +525,16 @@ export function AviatorGame() {
         </div>
       </section>
 
+      {reason && (
+        <PausedNotice
+          game="Aviator"
+          reason={reason}
+          holdReason={holdReason}
+          detail="New bets are off for now. A bet you already placed can still be cashed out."
+          className="mx-2 mt-2"
+        />
+      )}
+
       {/* Two bet panels */}
       {([0, 1] as const).slice(0, showSecond ? 2 : 1).map((slot) => (
         <BetPanel
@@ -519,6 +544,7 @@ export function AviatorGame() {
           phase={phase}
           multiplier={multiplier}
           busy={pending[slot]}
+          paused={paused}
           min={limits.min}
           max={limits.max}
           onChange={(patch) => updateSlot(slot, patch)}
@@ -630,11 +656,6 @@ export function AviatorGame() {
         )}
       </section>
 
-      <p className="mx-4 mt-3 font-body-sm text-body-sm text-white/40 text-center">
-        Every player sees the same rounds. Crash points are drawn on the server and revealed when the plane flies away.
-        About {Math.round(winChance * 100)} in 100 rounds fly past 2x.
-      </p>
-
       {/* My bet history sheet (opened from the menu) */}
       {historyOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-end" onClick={() => setHistoryOpen(false)}>
@@ -676,6 +697,8 @@ type BetPanelProps = {
   phase: Phase;
   multiplier: number;
   busy: boolean;
+  /** The game is paused: no new bet, but a live one can still be cashed out or cancelled. */
+  paused: boolean;
   min: number;
   max: number;
   onChange: (patch: Partial<SlotSettings>) => void;
@@ -685,12 +708,14 @@ type BetPanelProps = {
   onCorner: () => void;
 };
 
-function BetPanel({ settings, bet, phase, multiplier, busy, min, max, onChange, onPress, corner, onCorner }: BetPanelProps) {
+function BetPanel({ settings, bet, phase, multiplier, busy, paused, min, max, onChange, onPress, corner, onCorner }: BetPanelProps) {
   const money = useMoney();
   const locked = bet !== null;
   let button: { className: string; title: string; detail?: string; note?: string };
 
-  if (bet?.status === 'placed' && phase === 'flying') {
+  if (!bet && paused) {
+    button = { className: 'bg-surface-container-highest border-outline-variant text-on-surface-variant', title: 'Paused', note: 'No new bets for now' };
+  } else if (bet?.status === 'placed' && phase === 'flying') {
     button = {
       className: 'bg-tertiary-container border-tertiary-fixed text-on-tertiary-container shadow-[0_4px_18px_rgba(245,158,11,0.35)]',
       title: 'Cash Out',
@@ -744,7 +769,7 @@ function BetPanel({ settings, bet, phase, multiplier, busy, min, max, onChange, 
           <button
             type="button"
             onClick={onPress}
-            disabled={busy || (bet?.status === 'placed' && phase === 'crashed')}
+            disabled={busy || (bet?.status === 'placed' && phase === 'crashed') || (!bet && paused)}
             className={`flex-1 rounded-2xl border ${button.className} flex flex-col items-center justify-center active:scale-[0.98] transition-all disabled:opacity-70`}
           >
             <span className="font-display text-[20px] leading-tight font-bold">{button.title}</span>

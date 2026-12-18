@@ -1,7 +1,6 @@
-import { timingSafeEqual } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { parseMomoSms } from '@/lib/momo-sms';
-import { isMissingSchema, json } from '@/lib/server/http';
+import { MIN_SECRET_LENGTH, envSecret, isMissingSchema, json, sameSecret } from '@/lib/server/http';
 import { createAdminClient } from '@/utils/supabase/admin';
 
 /**
@@ -12,25 +11,29 @@ import { createAdminClient } from '@/utils/supabase/admin';
  *
  * POST JSON, form data or plain text with the SMS sender and text. Field names from the common
  * forwarder apps are understood (from / sender, text / message / body, timestamp / sentStamp).
- * Auth: the MOMO_WEBHOOK_SECRET value in the X-Webhook-Secret header, or ?secret= for apps that
- * can't set headers.
+ * The forwarder must send the sender: an SMS without one is kept but never confirms a deposit.
+ * Auth: the MOMO_WEBHOOK_SECRET value (32+ characters) in the X-Webhook-Secret header. Apps that
+ * can't set headers may send ?secret= instead, unless MOMO_WEBHOOK_HEADER_ONLY=1 (a secret in the URL
+ * ends up in request logs, so prefer the header).
  */
 export async function POST(request: NextRequest) {
-  const expected = process.env.MOMO_WEBHOOK_SECRET?.trim();
+  const expected = envSecret('MOMO_WEBHOOK_SECRET');
   if (!expected) {
-    console.error('[momo/sms] MOMO_WEBHOOK_SECRET is not set');
+    console.error(`[momo/sms] MOMO_WEBHOOK_SECRET is not set or shorter than ${MIN_SECRET_LENGTH} characters`);
     return json({ ok: false, reason: 'server_not_configured' }, 503);
   }
-  const given = request.headers.get('x-webhook-secret') ?? request.nextUrl.searchParams.get('secret') ?? '';
-  if (!sameSecret(given.trim(), expected)) return json({ ok: false, reason: 'unauthorized' }, 401);
+  const header = request.headers.get('x-webhook-secret')?.trim();
+  const query = process.env.MOMO_WEBHOOK_HEADER_ONLY?.trim() === '1' ? '' : request.nextUrl.searchParams.get('secret')?.trim();
+  if (!sameSecret(header || query || '', expected)) return json({ ok: false, reason: 'unauthorized' }, 401);
 
   const payload = await readPayload(request);
   if (!payload) return json({ ok: false, reason: 'invalid_request' }, 400);
-  const sender = pick(payload, ['from', 'sender', 'address', 'phone', 'number', 'originatingAddress', 'msisdn']) ?? 'unknown';
+  // No sender field: sent as null, so it is never a trusted sender (it is stored as 'unknown').
+  const sender = pick(payload, ['from', 'sender', 'address', 'phone', 'number', 'originatingAddress', 'msisdn']);
   const body = pick(payload, ['body', 'message', 'text', 'msg', 'content', 'sms', 'messageBody']);
   if (!body || body.length > 5000) return json({ ok: false, reason: 'invalid_request' }, 400);
 
-  const parsed = parseMomoSms(sender, body);
+  const parsed = parseMomoSms(sender ?? '', body);
   // Only money messages are kept; anything else on the phone (personal texts, codes) is not.
   if (parsed.amount === null) return json({ ok: true, stored: false, reason: 'not_money' });
 
@@ -60,12 +63,6 @@ export async function POST(request: NextRequest) {
     return json({ ok: false, reason: 'server_error' }, 500);
   }
   return json({ ok: true, stored: true, ...(data as Record<string, unknown>), parsed });
-}
-
-function sameSecret(given: string, expected: string) {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 type Payload = Record<string, unknown>;

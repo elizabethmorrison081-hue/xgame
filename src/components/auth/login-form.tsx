@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { verifyDevice } from '@/lib/device/verify';
 import { friendlyMessage } from '@/lib/errors';
 import { countryName, dialCode, parseMobile, phoneToAuthEmail } from '@/lib/phone';
+import { safeNext } from '@/lib/safe-next';
 import { createClient } from '@/utils/supabase/client';
 import { CountryHint } from './country-hint';
 import { FormError, PasswordField, PhoneField, SubmitButton } from './fields';
@@ -53,7 +54,7 @@ export function LoginForm() {
         await supabase.auth.signOut({ scope: 'local' });
         return setError(friendlyMessage(check.reason));
       }
-      router.replace(next && next.startsWith('/') && !next.startsWith('//') ? next : '/');
+      router.replace(safeNext(next, window.location.origin));
     } catch {
       setError(friendlyMessage('network_error'));
     } finally {

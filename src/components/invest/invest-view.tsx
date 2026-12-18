@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useApp, useMoney } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
+import { useLive } from '@/lib/live';
 import { num } from '@/lib/money';
 import { useRemote } from '@/lib/use-remote';
 import { BuySheet } from './buy-sheet';
@@ -30,6 +31,8 @@ export function InvestView() {
   const { profile, setBalance } = useApp();
   const { data, error: loadError, reload } = useRemote(fetchPlans, Boolean(profile));
   const state = data?.state ?? null;
+  // Plans an admin added or changed, and the player's own plans (paid out, bought elsewhere).
+  useLive(['plans', 'me'], reload);
 
   // Opening the screen pays any income that was due, which can change the balance.
   useEffect(() => {
@@ -203,7 +206,8 @@ function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockO
       {buying && (
         <BuySheet
           key={buying.key}
-          plan={buying.plan}
+          // The plan as it is now: an admin may change its terms while the sheet is open.
+          plan={plans.find((p) => p.id === buying.plan.id) ?? buying.plan}
           onClose={() => setBuying(null)}
           onBought={(message) => {
             setBuying(null);

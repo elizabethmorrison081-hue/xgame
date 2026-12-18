@@ -21,7 +21,7 @@ async function copyText(text: string) {
   }
 }
 
-/** The player's invite code and the quickest ways to share it, with a "copied" toast. */
+/** The player's invite code and invite link, each with a Copy button, and quick ways to share them. */
 export function ReferralHub({ code }: { code: string }) {
   // The link opens this site's sign-up page with the invite code filled in.
   const link = `${typeof window === 'undefined' ? '' : window.location.origin}/signup?ref=${encodeURIComponent(code)}`;
@@ -48,7 +48,6 @@ export function ReferralHub({ code }: { code: string }) {
       icon: 'send',
       onClick: () => open(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Join me on XGAME with my invite code ${code}`)}`),
     },
-    { label: 'Copy link', icon: 'link', onClick: () => void copyText(link).then(() => showToast('Invite link copied')) },
   ];
   if (canShare) {
     actions.push({
@@ -62,17 +61,20 @@ export function ReferralHub({ code }: { code: string }) {
     <>
       <section className="rounded-lg bg-surface-container p-space-md flex flex-col gap-space-sm">
         <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Your invite code</h2>
-        <div className="flex items-center justify-between gap-space-sm rounded-lg bg-surface-container-lowest pl-space-md pr-1.5 h-12">
-          <span className="font-label-lg text-label-lg tracking-widest text-primary font-mono font-extrabold truncate">{code}</span>
-          <button
-            type="button"
-            onClick={() => void copyText(code).then(() => showToast(`Code ${code} copied`))}
-            className="shrink-0 h-9 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center gap-1 active:scale-95 transition-all"
-          >
-            <Icon name="content_copy" className="text-[16px]" />
-            Copy
-          </button>
-        </div>
+        <CopyRow
+          value={code}
+          label="Copy invite code"
+          onCopied={() => showToast(`Code ${code} copied`)}
+          className="font-label-lg text-label-lg tracking-widest text-primary font-mono font-extrabold"
+        />
+        <h2 className="font-label-lg text-label-lg text-on-surface font-bold pt-1">Your invite link</h2>
+        <CopyRow
+          value={link}
+          label="Copy invite link"
+          onCopied={() => showToast('Invite link copied')}
+          className="font-body-sm text-body-sm text-on-surface font-mono"
+        />
+        <p className="font-body-sm text-body-sm text-on-surface-variant -mt-1">Friends who sign up from this link get your code filled in.</p>
         <div className="grid gap-space-xs" style={{ gridTemplateColumns: `repeat(${actions.length}, minmax(0, 1fr))` }}>
           {actions.map((action) => (
             <button
@@ -97,5 +99,23 @@ export function ReferralHub({ code }: { code: string }) {
         <span>{toast.message}</span>
       </div>
     </>
+  );
+}
+
+/** A value in a box with a Copy button beside it. */
+function CopyRow({ value, label, onCopied, className }: { value: string; label: string; onCopied: () => void; className: string }) {
+  return (
+    <div className="flex items-center justify-between gap-space-sm rounded-lg bg-surface-container-lowest pl-space-md pr-1.5 h-12">
+      <span className={`truncate select-all ${className}`}>{value}</span>
+      <button
+        type="button"
+        aria-label={label}
+        onClick={() => void copyText(value).then(onCopied)}
+        className="shrink-0 h-9 px-3 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold flex items-center gap-1 active:scale-95 transition-all"
+      >
+        <Icon name="content_copy" className="text-[16px]" />
+        Copy
+      </button>
+    </div>
   );
 }

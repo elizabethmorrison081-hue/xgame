@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { useSettings } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { collectDevicePayload, verifyDevice } from '@/lib/device/verify';
 import { friendlyMessage } from '@/lib/errors';
@@ -28,6 +29,10 @@ export function SignupForm() {
   const params = useSearchParams();
   const refFromLink = (params.get('ref') ?? '').trim().toUpperCase();
   const { country, source, choose } = useCountry();
+  // An admin can pause sign-ups (live); the server refuses them anyway ('signups_paused').
+  const { signupStatus } = useSettings();
+  const paused = !signupStatus.open;
+  const pausedMessage = signupStatus.message.trim() || friendlyMessage('signups_paused');
 
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -42,6 +47,7 @@ export function SignupForm() {
     e.preventDefault();
     if (busy) return;
     setError('');
+    if (paused) return setError(pausedMessage);
 
     const name = fullName.trim().replace(/\s+/g, ' ');
     if (name.length < 2 || name.length > 60) return setError(friendlyMessage('invalid_name'));
@@ -75,6 +81,7 @@ export function SignupForm() {
         }),
       });
       const body = (await res.json().catch(() => ({}))) as SignupReply;
+      if (body.reason === 'signups_paused') return setError(pausedMessage);
       if (!res.ok || !body.ok || !body.email) return setError(refusal(body));
 
       setBusy('Signing you in…');
@@ -99,68 +106,81 @@ export function SignupForm() {
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-space-md" noValidate>
-      <TextField
-        id="signup-name"
-        label="Full name"
-        icon="person"
-        autoComplete="name"
-        value={fullName}
-        onChange={(e) => setFullName(e.target.value)}
-        placeholder="e.g. Kwame Mensah"
-        maxLength={60}
-      />
-      <PhoneField
-        id="signup-phone"
-        country={country}
-        onCountryChange={choose}
-        value={phone}
-        onChange={setPhone}
-        hint={<CountryHint country={country} source={source} />}
-      />
-      <PasswordField
-        id="signup-password"
-        label="Password"
-        autoComplete="new-password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        placeholder="At least 8 characters"
-        maxLength={72}
-      />
-      <PasswordField
-        id="signup-confirm"
-        label="Confirm password"
-        autoComplete="new-password"
-        value={confirm}
-        onChange={(e) => setConfirm(e.target.value)}
-        placeholder="Type it again"
-        maxLength={72}
-      />
-
-      {showReferral ? (
-        <TextField
-          id="signup-referral"
-          label="Invite code (optional)"
-          icon="group_add"
-          value={referral}
-          onChange={(e) => setReferral(e.target.value.toUpperCase())}
-          placeholder="e.g. XGAME-GH-7K3Q"
-          autoCapitalize="characters"
-          maxLength={32}
-        />
-      ) : (
-        <button
-          type="button"
-          onClick={() => setShowReferral(true)}
-          className="self-start flex items-center gap-1 font-label-md text-label-md text-secondary"
-        >
-          <Icon name="group_add" className="text-[16px]" />
-          Have an invite code?
-        </button>
+      {paused && (
+        <div role="status" className="flex items-start gap-space-sm rounded border border-tertiary/40 bg-tertiary-container/10 p-space-md">
+          <Icon name="pause_circle" className="text-[22px] text-tertiary shrink-0" />
+          <div className="min-w-0">
+            <p className="font-label-lg text-label-lg text-on-surface font-bold">Sign-ups are paused</p>
+            <p className="font-body-sm text-body-sm text-on-surface-variant whitespace-pre-line break-words">{pausedMessage}</p>
+          </div>
+        </div>
       )}
 
-      <FormError message={error} />
+      {/* Paused: every field and button is off (a disabled fieldset disables them all). */}
+      <fieldset disabled={paused} className="flex flex-col gap-space-md min-w-0 disabled:opacity-50">
+        <TextField
+          id="signup-name"
+          label="Full name"
+          icon="person"
+          autoComplete="name"
+          value={fullName}
+          onChange={(e) => setFullName(e.target.value)}
+          placeholder="e.g. Kwame Mensah"
+          maxLength={60}
+        />
+        <PhoneField
+          id="signup-phone"
+          country={country}
+          onCountryChange={choose}
+          value={phone}
+          onChange={setPhone}
+          hint={<CountryHint country={country} source={source} />}
+        />
+        <PasswordField
+          id="signup-password"
+          label="Password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="At least 8 characters"
+          maxLength={72}
+        />
+        <PasswordField
+          id="signup-confirm"
+          label="Confirm password"
+          autoComplete="new-password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          placeholder="Type it again"
+          maxLength={72}
+        />
 
-      <SubmitButton busy={Boolean(busy)} label="Create Account" busyLabel={busy ?? ''} icon="person_add" />
+        {showReferral ? (
+          <TextField
+            id="signup-referral"
+            label="Invite code (optional)"
+            icon="group_add"
+            value={referral}
+            onChange={(e) => setReferral(e.target.value.toUpperCase())}
+            placeholder="e.g. XGAME-GH-7K3Q"
+            autoCapitalize="characters"
+            maxLength={32}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowReferral(true)}
+            className="self-start flex items-center gap-1 font-label-md text-label-md text-secondary"
+          >
+            <Icon name="group_add" className="text-[16px]" />
+            Have an invite code?
+          </button>
+        )}
+
+        <FormError message={error} />
+
+        <SubmitButton busy={Boolean(busy)} label={paused ? 'Sign-ups paused' : 'Create Account'} busyLabel={busy ?? ''} icon={paused ? 'pause_circle' : 'person_add'} />
+      </fieldset>
 
       <p className="flex items-start gap-1.5 font-body-sm text-body-sm text-on-surface-variant">
         <Icon name="devices" className="text-[16px] text-tertiary shrink-0 mt-px" />

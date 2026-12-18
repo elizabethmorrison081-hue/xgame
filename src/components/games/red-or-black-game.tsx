@@ -1,15 +1,18 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
-import { friendlyMessage } from '@/lib/errors';
+import { errorCode, friendlyMessage } from '@/lib/errors';
+import { useLive } from '@/lib/live';
 import { num } from '@/lib/money';
 import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
 import { RED_OR_BLACK, RED_OR_BLACK_MUSIC, RED_OR_BLACK_PRELOAD } from './game-sounds';
+import { PausedNotice } from './paused-notice';
 import { CardBack, PlayingCard, cardFromCode, isRed, type Card } from './playing-card';
 import { StakeInput } from './stake-input';
+import { useGamePause } from './use-games-catalog';
 
 type Color = 'red' | 'black';
 type Phase = 'ready' | 'dealing' | 'revealing' | 'result';
@@ -40,6 +43,7 @@ const colorOf = (card: Card): Color => (isRed(card.suit) ? 'red' : 'black');
 export function RedOrBlackGame() {
   const { profile, balance, setBalance, settings, money } = useApp();
   const limits = settings.gameLimits.red_or_black;
+  const { paused, reason, holdReason, recheck } = useGamePause('red-or-black');
 
   const [picked, setStake] = useState<number | null>(null);
   // Until the player sets one: a round amount in their currency, about 10 cedis.
@@ -98,10 +102,23 @@ export function RedOrBlackGame() {
     };
   }, [profile]);
 
+  // An admin changed the odds: the payout and win chance the server uses now.
+  const reloadOdds = useCallback(() => {
+    if (!profile) return;
+    rpc<{ rate?: number; win_chance?: number }>('rb_state').then(
+      (state) => {
+        if (state.rate !== undefined) setServerRate(num(state.rate));
+        if (state.win_chance !== undefined) setServerChance(num(state.win_chance));
+      },
+      () => {},
+    );
+  }, [profile]);
+  useLive('settings', reloadOdds);
+
   const later = (ms: number, fn: () => void) => timers.current.push(setTimeout(fn, ms));
 
   async function predict(pick: Color) {
-    if (phase === 'dealing' || phase === 'revealing') return;
+    if (phase === 'dealing' || phase === 'revealing' || paused) return;
     playSound(RED_OR_BLACK.choice);
     fanfare.current.sound?.stop(0.3);
     fanfare.current.sound = null;
@@ -126,6 +143,8 @@ export function RedOrBlackGame() {
     } catch (err) {
       setError(friendlyMessage(err));
       setPhase('ready');
+      // Paused or put on hold while this page was open: show it straight away.
+      if (errorCode(err) === 'game_paused' || errorCode(err) === 'play_held') recheck();
       return;
     }
     const card = cardFromCode(result.card);
@@ -176,6 +195,8 @@ export function RedOrBlackGame() {
           <Stat label="Streak" value={stats.streak} tone="text-tertiary" />
         </div>
       </div>
+
+      {reason && <PausedNotice game="Red or Black" reason={reason} holdReason={holdReason} />}
 
       {/* Card table */}
       <section className="relative rounded-2xl overflow-hidden shadow-xl bg-midnight ring-1 ring-primary/25">
@@ -257,7 +278,11 @@ export function RedOrBlackGame() {
           >
             {busy
               ? 'Revealing the card…'
-              : outcome
+              : paused && !outcome
+                ? reason === 'held'
+                  ? 'Playing is on hold'
+                  : 'Paused for now'
+                : outcome
                 ? outcome.won
                   ? `${outcome.pick === 'red' ? 'Red' : 'Black'} it is! You won +${money.format(outcome.amount)}`
                   : `It was ${outcome.pick === 'red' ? 'black' : 'red'}. You lost ${money.format(outcome.amount)}`
@@ -289,7 +314,7 @@ export function RedOrBlackGame() {
         <div className="grid grid-cols-2 gap-space-sm">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || paused}
             onClick={() => void predict('red')}
             className="h-16 rounded-2xl bg-[#c8102e] text-white flex flex-col items-center justify-center shadow-[0_6px_20px_rgba(200,16,46,0.4)] active:scale-95 transition-all disabled:opacity-50"
           >
@@ -298,7 +323,7 @@ export function RedOrBlackGame() {
           </button>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || paused}
             onClick={() => void predict('black')}
             className="h-16 rounded-2xl bg-midnight border border-ice/30 text-ice flex flex-col items-center justify-center shadow-[0_6px_20px_rgba(0,0,0,0.5)] active:scale-95 transition-all disabled:opacity-50"
           >
@@ -321,9 +346,6 @@ export function RedOrBlackGame() {
           <li>Predict the colour of the next card: red (hearts, diamonds) or black (spades, clubs).</li>
           <li>The card is turned over. Guess right and you&apos;re paid {showRate(rate)}x your stake; guess wrong and you lose it.</li>
         </ol>
-        <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
-          Every round is drawn on our server. Your guess is right {showChance(winChance)} of the time, whichever colour you pick.
-        </p>
       </section>
     </div>
   );

@@ -7,4 +7,6 @@ export const createClient = () =>
   createBrowserClient(
     supabaseUrl!,
     supabaseKey!,
+    // Auth cookies only travel over https in production.
+    { cookieOptions: { secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" } },
   );

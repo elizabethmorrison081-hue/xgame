@@ -17,6 +17,16 @@ const db = await createDb();
 const q = async (s, p) => (await db.query(s, p)).rows;
 console.log('migration applied');
 
+// The old staking pools and review queue are closed to the API now (20261205); the older tests
+// below still call them, so they are opened again for this run.
+const LEGACY_RPCS = ['invest_state()', 'invest_stake(text, numeric)', 'invest_harvest()', 'admin_queue()', 'admin_pools()',
+  'admin_update_pool(text, numeric, int, numeric, numeric, numeric, boolean)'];
+const legacyOpen = async () => (await q(
+  `select count(*)::int as n from unnest($1::text[]) f where has_function_privilege('authenticated', 'public.' || f, 'execute')`,
+  [LEGACY_RPCS]))[0].n;
+assert.equal(await legacyOpen(), 0, 'legacy pool and queue functions are closed to players');
+for (const f of LEGACY_RPCS) await db.query(`grant execute on function public.${f} to authenticated`);
+
 // ---------------------------------------------------------------------------
 // Sign-up helper: what /api/auth/signup does with the service key. `components` are the
 // device signals the browser sent (see src/lib/server/device-signals.ts).
@@ -62,6 +72,14 @@ const rpc = async (who, fn, args = {}) => {
   const [{ r }] = await as(db, who, sql, keys.map((k) => args[k]));
   return r;
 };
+
+// Every game's smallest stake is 5 GHS (admin-control migration). The game checks below were
+// written with 1 GHS stakes, so until "Game odds" they run with the old minimums, set straight in
+// the table as an older database had them.
+const limitsNow = (await q(`select value from public.app_settings where key = 'game_limits'`))[0].value;
+assert.deepEqual(Object.values(limitsNow).map((v) => v.min), [5, 5, 5], 'the migration made every minimum 5 GHS');
+await q(`update public.app_settings set value = $1 where key = 'game_limits'`,
+  [JSON.stringify(Object.fromEntries(Object.entries(limitsNow).map(([k, v]) => [k, { ...v, min: 1 }])))]);
 
 console.log('\nAccounts and device locks');
 const ama = await signup({ name: 'Ama  Owusu', phone: '+233241234567' });
@@ -174,20 +192,21 @@ await db.query(`update public.check_ins set day = day - 1 where user_id = $1`, [
 await db.query(`update public.check_ins set streak = 6 where user_id = $1`, [ama.id]);
 res = await rpc(ama, 'claim_check_in');
 assert.equal(res.day, 7);
-assert.equal(Number(res.reward), 20);
+assert.equal(Number(res.reward), 7, 'the Christmas amounts: +1 each day, so day 7 pays 7');
 let state = await rpc(ama, 'rewards_state');
 assert.equal(state.check_in.streak, 7);
 assert.equal(state.check_in.claimed_today, true);
-assert.equal(Number(state.earned_today), 21); // day-1 ledger row is still dated today
-ok('streak continues from yesterday (day 7 pays 20) and rewards_state reflects it');
+assert.equal(Number(state.earned_today), 8); // day-1 ledger row is still dated today
+ok('streak continues from yesterday (day 7 pays 7) and rewards_state reflects it');
 
 await db.query(`insert into public.promo_codes (code, reward, max_redemptions) values ('APEX10', 10, 2)`);
 res = await rpc(ama, 'redeem_promo', { p_code: ' apex10 ' });
 assert.equal(Number(res.reward), 10);
 await expectError(rpc(ama, 'redeem_promo', { p_code: 'APEX10' }), 'code_used');
-await expectError(rpc(ama, 'redeem_promo', { p_code: 'NOPE' }), 'invalid_code');
+assert.deepEqual(await rpc(ama, 'redeem_promo', { p_code: 'NOPE' }), { ok: false, error: 'invalid_code' });
 await rpc(kofi, 'redeem_promo', { p_code: 'APEX10' });
-await expectError(rpc(p3, 'redeem_promo', { p_code: 'APEX10' }), 'code_exhausted');
+// Used up: the same answer as an unknown code (20261205), so guesses can't tell real codes.
+assert.deepEqual(await rpc(p3, 'redeem_promo', { p_code: 'APEX10' }), { ok: false, error: 'invalid_code' });
 ok('promo codes: once per player, capped redemptions, unknown codes refused');
 
 console.log('\nRed or Black');
@@ -241,16 +260,16 @@ ok('flip outcomes are only accepted from the server, for verified sessions');
 
 console.log('\nDeposits, admin review, withdrawals');
 await expectError(rpc(ama, 'create_deposit', { p_method: 'mtn', p_amount: 100, p_payer_phone: '0241234567' }), 'method_unavailable');
-await db.query(`update public.app_settings set value = '{"mtn": {"number": "0240000000", "name": "Apex Ltd"}, "telecel": {"number": "", "name": ""}, "at": {"number": "", "name": ""}}' where key = 'momo_accounts'`);
+await db.query(`update public.app_settings set value = '[{"network": "mtn", "number": "0240000000", "name": "Apex Ltd", "enabled": true}]' where key = 'momo_deposit_accounts'`);
 await expectError(rpc(ama, 'create_deposit', { p_method: 'mtn', p_amount: 5, p_payer_phone: '0241234567' }), 'amount_out_of_range');
 let dep = await rpc(ama, 'create_deposit', { p_method: 'mtn', p_amount: 500, p_payer_phone: '0241234567' });
 assert.equal(dep.status, 'awaiting_payment');
 assert.equal(dep.pay_to, '0240000000');
 assert.match(dep.reference, /^DEP-[A-Z2-9]{8}$/);
-dep = await rpc(ama, 'submit_deposit_reference', { p_deposit: dep.id, p_tx_reference: 'MP231031.1234.A12345' });
+dep = await rpc(ama, 'submit_deposit_reference', { p_deposit: dep.id, p_tx_reference: 'MP231031.1234.A12345', p_payer_name: 'Ama Owusu' });
 assert.equal(dep.status, 'pending');
 const dep2 = await rpc(kofi, 'create_deposit', { p_method: 'mtn', p_amount: 100, p_payer_phone: '0201111111' });
-await expectError(rpc(kofi, 'submit_deposit_reference', { p_deposit: dep2.id, p_tx_reference: 'mp231031.1234.a12345' }), 'reference_used');
+await expectError(rpc(kofi, 'submit_deposit_reference', { p_deposit: dep2.id, p_tx_reference: 'mp231031.1234.a12345', p_payer_name: 'Kofi Mensah' }), 'reference_used');
 ok('MoMo deposit: request -> transaction id -> pending; a transaction id cannot be reused');
 
 await expectError(rpc(ama, 'admin_queue'), 'forbidden');
@@ -267,7 +286,7 @@ await expectError(db.query(`update public.deposits set status = 'pending' where 
 ok('admin approval credits the wallet exactly once; finished deposits are locked');
 
 // Crediting from the table editor works the same way
-await rpc(kofi, 'submit_deposit_reference', { p_deposit: dep2.id, p_tx_reference: 'KOFI-TX-998877' });
+await rpc(kofi, 'submit_deposit_reference', { p_deposit: dep2.id, p_tx_reference: 'KOFI-TX-998877', p_payer_name: 'Kofi Mensah' });
 await db.query(`update public.deposits set status = 'completed' where id = $1`, [dep2.id]);
 assert.equal(Number((await rpc(kofi, 'me')).balance), 110);
 ok('setting status = completed in the table editor also credits the wallet');
@@ -299,6 +318,9 @@ assert.equal(Number(wd.balance), cents(before - 100));
 await expectError(rpc(ama, 'set_payout_account', { p_method: 'mtn', p_destination: '0551234567', p_name: 'Ama Owusu' }), 'withdrawal_pending');
 wd = await rpc(ama, 'cancel_withdrawal', { p_withdrawal: wd.id });
 assert.equal(Number(wd.balance), before);
+// Changing the payout account holds withdrawals for a while (tested with the admin rules below):
+// off here.
+await db.query(`update public.app_settings set value = jsonb_set(value, '{payout_change_hold_hours}', '0') where key = 'withdraw_rules'`);
 await rpc(ama, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: 'TQwcH969ZGzrDcZCPrFsGqLrwqoQM8caKY', p_name: 'Ama Owusu' });
 const wd2 = await rpc(ama, 'request_withdrawal', { p_amount: 50 });
 assert.equal(wd2.method, 'usdt_trc20');
@@ -309,6 +331,7 @@ const wd3 = await rpc(ama, 'request_withdrawal', { p_amount: 30 });
 await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: wd3.id, p_paid: true, p_payout_reference: 'MOMO-1' });
 assert.equal(Number((await rpc(ama, 'me')).balance), cents(before - 30));
 await expectError(db.query(`update public.withdrawals set status = 'rejected' where id = $1`, [wd3.id]), 'withdrawal_finalized');
+await db.query(`update public.app_settings set value = jsonb_set(value, '{payout_change_hold_hours}', '24') where key = 'withdraw_rules'`);
 ok('withdrawals go to the saved payout account; held, refunded on cancel/reject, locked once paid');
 
 // Withdrawal hours (Africa/Accra is UTC+0)
@@ -558,12 +581,12 @@ od = await rpc(kwame, 'cancel_deposit', { p_deposit: od.id });
 assert.equal(od.status, 'cancelled');
 ok('an SMS about money the phone sent is kept for the admin but never credits anyone');
 
-await db.query(`update public.app_settings set value = '{"mtn": {"number": "0240000000", "name": "XGAME"}, "telecel": {"number": "0200000000", "name": "XGAME"}, "at": {"number": "", "name": ""}}' where key = 'momo_accounts'`);
+await db.query(`update public.app_settings set value = '[{"network": "mtn", "number": "0240000000", "name": "XGAME", "enabled": true}, {"network": "telecel", "number": "0200000000", "name": "XGAME", "enabled": true}]' where key = 'momo_deposit_accounts'`);
 const crossSms = (amount, name, phone) =>
   `0000011980473267 Confirmed. You have received GHS${amount.toFixed(2)} from MTN MOBILE MONEY with transaction reference: Transfer From: ${phone}-${name} on 2026-02-05 at 21:28:33. Your Telecel Cash balance is GHS1,007.89. Ref: 1`;
 const kwaku = await signup({ name: 'Kwaku Mensah Boakye', phone: '+233531112244', ip: '102.176.70.1' });
 let xd = await rpc(kwaku, 'create_deposit', { p_method: 'telecel', p_amount: 40, p_payer_phone: '0531112244' });
-xd = await rpc(kwaku, 'submit_deposit_reference', { p_deposit: xd.id, p_tx_reference: 'MTN-77812', p_payer_name: 'Kwaku Mensah Boakye' });
+xd = await rpc(kwaku, 'submit_deposit_reference', { p_deposit: xd.id, p_tx_reference: 'MTN-778120', p_payer_name: 'Kwaku Mensah Boakye' });
 ing = await ingest({ p_sender: 'T-CASH', p_network: 'telecel', p_body: crossSms(40, 'KWAKU MENSAH BOAKYE', '233531112244'),
   p_amount: 40, p_transaction_id: '0000011980473267', p_sender_name: 'KWAKU MENSAH BOAKYE', p_cross_network: true });
 assert.equal(ing.deposit_id, xd.id);
@@ -572,7 +595,7 @@ const twinA = await signup({ name: 'Yaw Asante', phone: '+233531112245', ip: '10
 const twinB = await signup({ name: 'Yaw Asante', phone: '+233531112246', ip: '102.176.70.3' });
 for (const who of [twinA, twinB]) {
   const d = await rpc(who, 'create_deposit', { p_method: 'telecel', p_amount: 25, p_payer_phone: '0531112245' });
-  await rpc(who, 'submit_deposit_reference', { p_deposit: d.id, p_tx_reference: `X-${who.id.slice(0, 6)}`, p_payer_name: 'Yaw Asante' });
+  await rpc(who, 'submit_deposit_reference', { p_deposit: d.id, p_tx_reference: `X-60000${who === twinA ? 1 : 2}`, p_payer_name: 'Yaw Asante' });
 }
 ing = await ingest({ p_sender: 'T-CASH', p_network: 'telecel', p_body: crossSms(25, 'YAW ASANTE', '233531112245'),
   p_amount: 25, p_sender_name: 'YAW ASANTE', p_cross_network: true });
@@ -724,10 +747,10 @@ assert.equal((await rpc(ama, 'games_catalog')).find((g) => g.slug === 'red-or-bl
 ok('the house edges became win chances: Aviator 48.5% past 2x, Red or Black 50% paying 1.9x, Bottle Flip 47.5% paying 2x');
 
 const withOdds = (patch) =>
-  JSON.stringify(Object.fromEntries(Object.entries(gameLimits).map(([k, v]) => [k, { ...v, ...(patch[k] ?? {}) }])));
+  JSON.stringify(Object.fromEntries(Object.entries(gameLimits).map(([k, v]) => [k, { ...v, min: Math.max(5, v.min), ...(patch[k] ?? {}) }])));
 for (const bad of [
   { red_or_black: { win_chance: 1.2 } }, { red_or_black: { win_chance: '50%' } }, { red_or_black: { payout: 1 } },
-  { bottle_flip: { difficulty: 'insane' } }, { aviator: { edge: 0.4 } }, { aviator: { min: 0 } },
+  { bottle_flip: { difficulty: 'insane' } }, { aviator: { edge: 0.4 } }, { aviator: { min: 0 } }, { red_or_black: { min: 4.99 } },
 ]) {
   await expectError(rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds(bad) }), 'invalid_setting_value');
 }
@@ -743,15 +766,16 @@ const ROUNDS = 400;
 let rbWins = 0;
 for (let i = 0; i < ROUNDS; i++) {
   const pick = i % 2 ? 'red' : 'black';
-  const p = await rpc(odds, 'rb_play', { p_stake: 1, p_pick: pick });
+  const p = await rpc(odds, 'rb_play', { p_stake: 5, p_pick: pick });
   assert.equal(p.color, ['H', 'D'].includes(p.card.slice(-1)) ? 'red' : 'black');
   assert.equal(p.won, p.color === pick);
-  assert.equal(Number(p.payout), p.won ? 1.8 : 0);
+  assert.equal(Number(p.payout), p.won ? 9 : 0);
   rbWins += p.won ? 1 : 0;
 }
 // 30% expected; the bounds are four standard deviations either side.
 assert.ok(rbWins / ROUNDS > 0.208 && rbWins / ROUNDS < 0.392, `won ${rbWins}/${ROUNDS}`);
-ok(`Red or Black at a 30% win chance: ${rbWins}/${ROUNDS} rounds won, each paying 1.8x, the card always of the colour that came up`);
+await expectError(rpc(odds, 'rb_play', { p_stake: 4, p_pick: 'red' }), 'stake_out_of_range');
+ok(`5 GHS is the smallest stake an admin can set and a player can bet; Red or Black at a 30% win chance: ${rbWins}/${ROUNDS} rounds won, each paying 1.8x, the card always of the colour that came up`);
 
 await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds({ aviator: { win_chance: 0.4 } }) });
 const [{ past2 }] = await q(`select avg((public.aviator_crash_point() >= 2)::int)::float as past2 from generate_series(1, 20000)`);
@@ -764,8 +788,8 @@ assert.deepEqual([Number(bfs.stay_chance), Number(bfs.rate), bfs.difficulty], [0
 const FLIPS = 400;
 let stayed = 0;
 for (let i = 0; i < FLIPS; i++) {
-  const f = await rpc(SERVICE, 'bottle_flip_settle', { p_user: odds.id, p_session: odds.session, p_stake: 1, p_won: true, p_detail: '{}' });
-  assert.equal(Number(f.payout), f.won ? 1.5 : 0);
+  const f = await rpc(SERVICE, 'bottle_flip_settle', { p_user: odds.id, p_session: odds.session, p_stake: 5, p_won: true, p_detail: '{}' });
+  assert.equal(Number(f.payout), f.won ? 7.5 : 0);
   stayed += f.won ? 1 : 0;
 }
 assert.ok(stayed / FLIPS > 0.502 && stayed / FLIPS < 0.698, `stayed ${stayed}/${FLIPS}`);
@@ -773,11 +797,35 @@ ok(`Bottle Flip at a 60% win chance and 1.5x: ${stayed}/${FLIPS} upright landing
 
 const results = (await rpc(admin, 'admin_games')).results;
 assert.ok(results.red_or_black.today.rounds >= ROUNDS && results.red_or_black.today.wins >= rbWins);
-assert.ok(results.bottle_flip.week.rounds >= FLIPS && Number(results.bottle_flip.week.paid) >= stayed * 1.5);
-await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: JSON.stringify(gameLimits) });
+assert.ok(results.bottle_flip.week.rounds >= FLIPS && Number(results.bottle_flip.week.paid) >= stayed * 7.5);
+
+// The live bets view: real money only, per game; the Aviator round in progress keeps its crash
+// point to itself until it has crashed.
+let liveBets = await rpc(admin, 'admin_live_bets');
+assert.ok(liveBets.instant.red_or_black.last24h.rounds >= ROUNDS && liveBets.instant.red_or_black.last5m.rounds >= ROUNDS);
+assert.ok(Number(liveBets.instant.red_or_black.last5m.staked) >= ROUNDS * 5);
+assert.ok(liveBets.instant.bottle_flip.last5m.rounds >= FLIPS);
+assert.ok(Number(liveBets.instant.bottle_flip.last5m.paid) === stayed * 7.5 || Number(liveBets.instant.bottle_flip.last5m.paid) > stayed * 7.5);
+const lbRound = (await q(`insert into public.aviator_rounds (crash_point, betting_opens_at, flight_starts_at, crash_at, ends_at)
+  values (3.21, now() - interval '1 second', now() + interval '4 seconds', now() + interval '30 seconds', now() + interval '33 seconds') returning id`))[0].id;
+await q(`insert into public.aviator_bets (round_id, user_id, slot, amount) values ($1, $2, 0, 25), ($1, $2, 1, 15)`, [lbRound, odds.id]);
+liveBets = await rpc(admin, 'admin_live_bets');
+assert.equal(liveBets.aviator.current.id, lbRound);
+assert.deepEqual([liveBets.aviator.current.phase, liveBets.aviator.current.bets, liveBets.aviator.current.players, Number(liveBets.aviator.current.staked)],
+  ['betting', 2, 1, 40]);
+assert.equal(liveBets.aviator.current.crash_point, null, 'no crash point before the crash');
+await q(`update public.aviator_rounds set betting_opens_at = now() - interval '40 seconds', flight_starts_at = now() - interval '35 seconds',
+  crash_at = now() - interval '1 second', ends_at = now() + interval '2 seconds' where id = $1`, [lbRound]);
+liveBets = await rpc(admin, 'admin_live_bets');
+assert.deepEqual([liveBets.aviator.current.phase, Number(liveBets.aviator.current.crash_point)], ['crashed', 3.21]);
+assert.equal(liveBets.aviator.recent[0].id, lbRound);
+assert.equal(Number(liveBets.aviator.recent[0].staked), 40);
+await expectError(rpc(odds, 'admin_live_bets'), 'forbidden');
+await q(`delete from public.aviator_rounds where id = $1`, [lbRound]);
+await rpc(admin, 'admin_update_setting', { p_key: 'game_limits', p_value: withOdds({}) });
 rbs = await rpc(odds, 'rb_state');
 assert.deepEqual([Number(rbs.win_chance), Number(rbs.rate)], [0.5, 1.9]);
-ok('Admin > Games shows each game’s real results today and over 7 days');
+ok('Admin > Games shows each game’s real results today and over 7 days, and the real money in play right now (players cannot see it)');
 
 // ---------------------------------------------------------------------------
 console.log('\nSimulated crowds');
@@ -1212,6 +1260,1018 @@ await expectError(as(db, usdtPlayer, `select * from public.crypto_transfers`), '
 ok('one job run at a time, a changed seed stops everything, settings are checked and the scheduler secret stays private');
 
 // ---------------------------------------------------------------------------
+console.log('\nAdmin control: live signals, audit log, sessions, maintenance and rules');
+const setting = async (key) => (await q(`select value from public.app_settings where key = $1`, [key]))[0]?.value;
+const put = (key, value) => db.query(`update public.app_settings set value = $1 where key = $2`, [JSON.stringify(value), key]);
+let acN = 0;
+const fresh = (name, extra = {}) => {
+  acN += 1;
+  return signup({ name, phone: `+23355900${String(acN).padStart(4, '0')}`, ip: `102.210.${acN}.1`, ...extra });
+};
+const fund = (who, amount) => db.query(`select public.wallet_apply($1, $2, 'adjustment', 'test top-up')`, [who.id, amount]);
+const nowSec = () => Math.floor(Date.now() / 1000);
+// The same session, signed in `secondsAgo` (the token's amr sign-in time).
+const signedIn = (who, secondsAgo) => ({ ...who, claims: { amr: [{ method: 'password', timestamp: nowSec() - secondsAgo }] } });
+const count = async (sql, params = []) => (await q(`select count(*)::int as n from ${sql}`, params))[0].n;
+const lastAudit = async () => (await q(`select * from public.admin_audit order by id desc limit 1`))[0];
+const flip = (who, session = who.session) =>
+  as(db, SERVICE, `select public.bottle_flip_settle($1, $2, $3, $4, $5)`, [who.id, session, 5, true, '{}']);
+const savedSettings = Object.fromEntries((await q(`select key, value from public.app_settings where key = any($1)`,
+  [['bonus_wagering', 'withdraw_requires_deposit', 'withdraw_hours', 'withdraw_limits', 'crypto_auto', 'momo_match']]))
+  .map((s) => [s.key, s.value]));
+await put('bonus_wagering', 0);
+await put('withdraw_requires_deposit', false);
+await put('withdraw_hours', { start: 0, end: 24 });
+await put('withdraw_limits', { min: 50, max: 5000, fee_rate: 0.025 });
+
+// New settings, their checks, and secrets
+const pubSettings = await rpc(ANON, 'get_public_settings');
+assert.deepEqual([pubSettings.maintenance, pubSettings.signup_status], [{ enabled: false, message: '' }, { open: true, message: '' }]);
+assert.deepEqual([pubSettings.announcement, pubSettings.faq],
+  [{ enabled: false, text: '', tone: 'info', link: '' }, { show_builtin: true, items: [] }]);
+assert.deepEqual([pubSettings.withdraw_rules.max_pending, pubSettings.withdraw_rules.payout_change_hold_hours, pubSettings.withdraw_rules.paused],
+  [3, 24, false]);
+assert.deepEqual([pubSettings.admin_security, pubSettings.momo_senders, pubSettings.owner_id], [undefined, undefined, undefined]);
+assert.deepEqual(await setting('admin_security'), { session_hours: 12 });
+const senders = await setting('momo_senders');
+assert.ok(['MobileMoney', 'T-CASH', 'Telecel Cash', 'AT Money'].every((s) => senders.includes(s)));
+assert.equal(await setting('owner_id'), null, 'there was no admin when the migration ran');
+assert.equal((await setting('momo_match')).auto_max, 0);
+const wrDefault = await setting('withdraw_rules');
+const badValues = [
+  ['announcement', { enabled: true, text: 'Hi', tone: 'info', link: 'javascript:alert(1)' }],
+  ['announcement', { enabled: true, text: 'Hi', tone: 'info', link: '//evil.example/x' }],
+  ['announcement', { enabled: true, text: 'Hi', tone: 'info', link: 'data:text/html,hi' }],
+  ['announcement', { enabled: true, text: 'Hi', tone: 'info', link: 'http://plain.example' }],
+  ['announcement', { enabled: true, text: 'Hi', tone: 'loud', link: '' }],
+  ['announcement', { enabled: true, text: 'x'.repeat(281), tone: 'info', link: '' }],
+  ['withdraw_rules', { ...wrDefault, max_pending: 0 }],
+  ['withdraw_rules', { ...wrDefault, daily_count: 1.5 }],
+  ['withdraw_rules', { ...wrDefault, payout_change_hold_hours: 169 }],
+  ['withdraw_rules', { ...wrDefault, deposit_wagering: 51 }],
+  ['withdraw_rules', { ...wrDefault, paused: 'yes' }],
+  ['withdraw_rules', { ...wrDefault, methods: { ...wrDefault.methods, paypal: true } }],
+  ['withdraw_rules', { ...wrDefault, methods: { mtn: true } }],
+  ['withdraw_rules', { ...wrDefault, surprise: 1 }],
+  ['withdraw_hours', { start: 0, end: 24, days: [7] }],
+  ['withdraw_hours', { start: 0, end: 24, days: [1, 1] }],
+  ['withdraw_hours', { start: 0, end: 24, days: [] }],
+  ['signup_status', { open: 'yes', message: '' }],
+  ['signup_status', { open: false, message: 'x'.repeat(201) }],
+  ['maintenance', { enabled: true, message: 'x'.repeat(301) }],
+  ['faq', { show_builtin: true, items: [{ q: '', a: 'An answer' }] }],
+  ['faq', { show_builtin: true, items: Array.from({ length: 31 }, () => ({ q: 'Q?', a: 'A.' })) }],
+  ['admin_security', { session_hours: 0 }],
+  ['admin_security', { session_hours: 721 }],
+  ['support_contacts', { whatsapp: 'call me', telegram: '', live_chat_url: '' }],
+  ['support_contacts', { whatsapp: '', telegram: '', live_chat_url: 'http://chat.example' }],
+  ['support_contacts', { whatsapp: '', telegram: '', live_chat_url: '', email: 'help@example.com' }],
+  ['crypto_cron', { url: 'http://xgame.example.com', secret: 'a'.repeat(40) }],
+  ['momo_senders', []],
+  ['momo_senders', ['A']],
+  ['momo_match', { window_minutes: 120, name_window_minutes: 30, auto_max: -1 }],
+  ['owner_id', uuid()],
+  ['owner_id', ama.id],
+];
+for (const [key, value] of badValues) {
+  await expectError(rpc(admin, 'admin_update_setting', { p_key: key, p_value: JSON.stringify(value) }), 'invalid_setting_value')
+    .catch((e) => { throw new Error(`${key} ${JSON.stringify(value)}: ${e.message}`); });
+}
+for (const [key, value] of [
+  ['announcement', { enabled: false, text: 'Double rewards today', tone: 'promo', link: '/deposit?from=banner' }],
+  ['announcement', { enabled: false, text: '', tone: 'info', link: 'https://xgame.example.com/news' }],
+  ['withdraw_hours', { start: 0, end: 24, days: [0, 1, 2, 3, 4, 5, 6] }],
+  ['faq', { show_builtin: false, items: [{ q: 'How fast are withdrawals?', a: 'Within a day.' }] }],
+  ['support_contacts', { whatsapp: '+233 24 000 0000', telegram: 't.me/xgame_help', live_chat_url: 'https://chat.example.com' }],
+  ['support_contacts', { whatsapp: '', telegram: '@xgame_help', live_chat_url: '' }],
+  ['momo_match', { ...savedSettings.momo_match, auto_max: 0 }],
+  ['admin_security', { session_hours: 12 }],
+  ['withdraw_rules', wrDefault],
+]) {
+  await rpc(admin, 'admin_update_setting', { p_key: key, p_value: JSON.stringify(value) });
+}
+await put('withdraw_hours', { start: 0, end: 24 });
+await put('faq', { show_builtin: true, items: [] });
+await put('announcement', { enabled: false, text: '', tone: 'info', link: '' });
+const cronBefore = await setting('crypto_cron');
+assert.ok(cronBefore.secret.length >= 24);
+const cronSeen = (await rpc(admin, 'admin_settings')).find((s) => s.key === 'crypto_cron').value;
+assert.deepEqual([cronSeen.secret, cronSeen.secret_set], ['••••', true]);
+const cronSaved = await rpc(admin, 'admin_update_setting', { p_key: 'crypto_cron', p_value: JSON.stringify({ ...cronSeen, url: 'https://xgame2.example.com' }) });
+assert.deepEqual([cronSaved.value.secret, cronSaved.value.url], ['••••', 'https://xgame2.example.com']);
+assert.deepEqual(await setting('crypto_cron'), { url: 'https://xgame2.example.com', secret: cronBefore.secret });
+const cronAudit = await lastAudit();
+assert.deepEqual([cronAudit.target_id, cronAudit.before.secret, cronAudit.after.secret], ['crypto_cron', '••••', '••••']);
+assert.ok(!JSON.stringify(cronAudit).includes(cronBefore.secret));
+await put('crypto_cron', cronBefore);
+ok('new settings are in place, checked on save (no javascript: or //host links), and secrets never leave the database');
+
+// Live signals
+const topicRows = (topic) => count(`public.live_topics where topic = $1`, [topic]);
+const userRows = (who) => count(`public.live_user_signals where user_id = $1`, [who.id]);
+const pl = await fresh('Live Player');
+await fund(pl, 1000);
+let n0 = await topicRows('settings');
+await db.exec(`begin;
+  update public.app_settings set value = '{"show_builtin": false, "items": []}' where key = 'faq';
+  update public.app_settings set value = '{"show_builtin": true, "items": []}' where key = 'faq';
+  update public.app_settings set value = '{"enabled": true, "message": ""}' where key = 'signup_status';
+  update public.app_settings set value = '{"open": true, "message": ""}' where key = 'signup_status';
+  commit;`);
+assert.equal(await topicRows('settings'), n0 + 1, 'one settings signal for the whole transaction');
+await put('faq', { show_builtin: false, items: [] });
+await put('faq', { show_builtin: true, items: [] });
+assert.equal(await topicRows('settings'), n0 + 3, 'one per transaction');
+assert.deepEqual((await q(`select audience from public.live_topics where topic = 'settings' order by id desc limit 1`))[0].audience, 'public');
+const u0 = await userRows(pl);
+const d0 = await topicRows('deposits');
+const plDep = await rpc(pl, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000001' });
+assert.deepEqual([await userRows(pl), await topicRows('deposits')], [u0 + 1, d0 + 1]);
+assert.equal((await q(`select reason from public.live_user_signals where user_id = $1 order by id desc limit 1`, [pl.id]))[0].reason, 'deposit');
+const all0 = await count('public.live_topics');
+const s0 = await userRows(pl);
+await rpc(pl, 'rb_play', { p_stake: 5, p_pick: 'red' });
+await verify(pl, { did: pl.did, fp: pl.fp, hw: pl.hw, ip: pl.ip, components: pl.components, session: pl.session });
+assert.deepEqual([await count('public.live_topics'), await userRows(pl)], [all0, s0], 'bets and logins add no signals');
+const dv0 = await topicRows('devices');
+await verify(pl, { did: ama.did, ip: '102.210.250.1' });
+assert.equal(await topicRows('devices'), dv0 + 1, 'a refused login is signalled');
+assert.deepEqual((await as(db, pl, `select distinct audience from public.live_topics`)).map((r) => r.audience), ['public']);
+assert.deepEqual((await as(db, admin, `select distinct audience from public.live_topics order by 1`)).map((r) => r.audience), ['admin', 'public']);
+assert.deepEqual((await as(db, pl, `select distinct user_id from public.live_user_signals`)).map((r) => r.user_id), [pl.id]);
+await expectError(as(db, ANON, `select * from public.live_topics`), 'permission denied');
+await expectError(as(db, ANON, `select * from public.live_user_signals`), 'permission denied');
+await expectError(as(db, pl, `insert into public.live_topics (topic, audience) values ('settings', 'public')`), 'permission denied');
+await expectError(rpc(pl, 'live_touch', { p_topic: 'withdrawals' }), 'permission denied');
+await expectError(rpc(pl, 'live_touch_user', { p_user: ama.id, p_reason: 'x' }), 'permission denied');
+await q(`update public.live_topics set at = now() - interval '20 minutes' where id in (select id from public.live_topics order by id limit 3)`);
+await q(`update public.live_user_signals set at = now() - interval '20 minutes' where id in (select id from public.live_user_signals order by id limit 2)`);
+const topicsBefore = await count('public.live_topics');
+assert.deepEqual(await rpc(SERVICE, 'live_cleanup'), { topics: 3, signals: 2 });
+assert.equal(await count('public.live_topics'), topicsBefore - 3);
+await expectError(rpc(pl, 'live_cleanup'), 'permission denied');
+assert.deepEqual((await q(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' order by 1`)).map((r) => r.tablename),
+  ['live_topics', 'live_user_signals', 'wallets']);
+ok('a change adds one signal per topic per transaction (none for bets or logins); players see public topics and their own signals; old ones are removed');
+
+// Audit log
+const audits = () => count('public.admin_audit');
+await rpc(admin, 'admin_update_setting', { p_key: 'faq', p_value: JSON.stringify({ show_builtin: false, items: [] }) });
+let au = await lastAudit();
+assert.deepEqual([au.actor, au.admin_id, au.admin_name, au.action, au.target_type, au.target_id],
+  ['admin', admin.id, 'Admin User', 'setting.update', 'setting', 'faq']);
+assert.deepEqual([au.before.show_builtin, au.after.show_builtin], [true, false]);
+assert.deepEqual((await q(`select topic from public.live_topics order by id desc limit 2`)).map((r) => r.topic).sort(), ['audit', 'settings']);
+await rpc(admin, 'admin_update_setting', { p_key: 'faq', p_value: JSON.stringify({ show_builtin: true, items: [] }) });
+await fund(admin, 500);
+let a0 = await audits();
+const adminDep = await rpc(admin, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0209999999' });
+await rpc(admin, 'cancel_deposit', { p_deposit: adminDep.id });
+await rpc(admin, 'rb_play', { p_stake: 5, p_pick: 'black' });
+assert.equal(await audits(), a0, 'an admin playing as a player is not an admin action');
+await q(`update public.games set subtitle = subtitle || '!' where slug = 'aviator'`);
+au = await lastAudit();
+assert.deepEqual([au.actor, au.admin_id, au.action, au.target_type, au.target_id], ['sql', null, 'game.update', 'game', 'aviator']);
+await q(`update public.games set subtitle = rtrim(subtitle, '!') where slug = 'aviator'`);
+a0 = await audits();
+await q(`update public.deposits set admin_note = 'checked' where id = $1`, [plDep.id]);
+assert.equal(await audits(), a0, 'only settings, games and player roles/status/holds are logged from the SQL editor');
+await rpc(admin, 'admin_adjust_wallet', { p_user: pl.id, p_amount: 25, p_note: 'Goodwill credit' });
+assert.equal((await q(`select note from public.wallet_transactions where user_id = $1 and kind = 'adjustment' order by created_at desc limit 1`, [pl.id]))[0].note,
+  'Goodwill credit (admin)');
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_type, au.target_id, Number(au.after.amount)], ['wallet.adjust', 'wallet', pl.id, 25]);
+const page1 = await rpc(admin, 'admin_audit_log', { p_limit: 2 });
+assert.equal(page1.rows.length, 2);
+assert.ok(page1.next && page1.rows.every((r) => r.id >= page1.next));
+assert.deepEqual(Object.keys(page1.rows[0]).sort(),
+  ['action', 'actor', 'admin_id', 'admin_name', 'after', 'at', 'before', 'id', 'summary', 'target_id', 'target_type']);
+const page2 = await rpc(admin, 'admin_audit_log', { p_limit: 2, p_before: page1.next });
+assert.ok(page2.rows.length > 0 && page2.rows.every((r) => r.id < page1.next));
+const faqLog = await rpc(admin, 'admin_audit_log', { p_type: 'setting', p_target: 'faq' });
+assert.ok(faqLog.rows.length >= 2 && faqLog.rows.every((r) => r.target_type === 'setting' && r.target_id === 'faq'));
+assert.ok((await rpc(admin, 'admin_audit_log', { p_admin: admin.id })).rows.every((r) => r.admin_id === admin.id));
+assert.equal((await rpc(admin, 'admin_audit_log', { p_target: pl.id })).rows[0].action, 'wallet.adjust');
+await expectError(rpc(pl, 'admin_audit_log'), 'forbidden');
+await expectError(as(db, ANON, 'select public.admin_audit_log()'), 'permission denied');
+await expectError(as(db, pl, 'select * from public.admin_audit'), 'permission denied');
+ok('admin changes are logged with who did them (secrets masked), SQL editor edits as "sql", and an admin playing as a player is not logged');
+
+// The owner
+const admin2 = await fresh('Second Admin');
+await q(`update public.profiles set role = 'admin' where id = $1`, [admin2.id]);
+au = await lastAudit();
+assert.deepEqual([au.actor, au.action, au.target_id], ['sql', 'player.role', admin2.id]);
+await rpc(admin, 'admin_update_setting', { p_key: 'owner_id', p_value: JSON.stringify(admin.id) });
+assert.deepEqual([(await rpc(admin, 'admin_user', { p_user: admin.id })).profile.is_owner,
+  (await rpc(admin, 'admin_user', { p_user: admin2.id })).profile.is_owner], [true, false]);
+await expectError(rpc(admin2, 'admin_update_user', { p_user: admin.id, p_role: 'player' }), 'owner_only');
+await expectError(rpc(admin2, 'admin_update_user', { p_user: admin.id, p_status: 'suspended' }), 'owner_only');
+await expectError(rpc(admin2, 'admin_sign_out_user', { p_user: admin.id }), 'owner_only');
+await expectError(rpc(admin2, 'admin_set_player_hold', { p_user: admin.id, p_kind: 'withdraw', p_hold: true }), 'owner_only');
+await expectError(rpc(admin2, 'admin_adjust_wallet', { p_user: admin.id, p_amount: 10, p_note: 'test' }), 'owner_only');
+await expectError(rpc(admin2, 'admin_give_bonus', { p_user: admin.id, p_amount: 10, p_note: 'test' }), 'owner_only');
+await expectError(rpc(admin2, 'admin_update_setting', { p_key: 'owner_id', p_value: JSON.stringify(admin2.id) }), 'owner_only');
+await expectError(rpc(admin, 'admin_update_user', { p_user: admin.id, p_role: 'player' }), 'cannot_change_self');
+await rpc(admin2, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: false });
+await rpc(admin, 'admin_set_player_hold', { p_user: admin2.id, p_kind: 'withdraw', p_hold: false });
+ok('only the owner can change another admin (role, status, holds, sign-out, wallet) or pass ownership on');
+
+// Admin sessions expire
+await expectError(rpc(signedIn(admin, 13 * 3600), 'admin_system_status'), 'admin_reauth_required');
+await expectError(rpc({ ...admin, claims: { amr: null } }, 'admin_system_status'), 'admin_reauth_required');
+await rpc(signedIn(admin, 11 * 3600), 'admin_system_status');
+await put('admin_security', { session_hours: 24 });
+await rpc(signedIn(admin, 13 * 3600), 'admin_system_status');
+await put('admin_security', { session_hours: 12 });
+assert.equal(await rpc(admin, 'admin_guard'), true);
+await expectError(rpc(signedIn(admin, 13 * 3600), 'admin_guard'), 'admin_reauth_required');
+await expectError(rpc(pl, 'admin_guard'), 'forbidden');
+assert.equal(await rpc(pl, 'player_guard'), pl.id);
+await rpc(signedIn(pl, 30 * 86400), 'withdraw_state');
+ok('admins must sign in again after admin_security.session_hours (the sign-in time in the token, not the device check)');
+
+// Signing a player out everywhere
+const sp = await fresh('Signed Out Player');
+const spOld = signedIn(sp, 120);
+assert.equal((await rpc(spOld, 'me')).id, sp.id);
+const so = await rpc(admin, 'admin_sign_out_user', { p_user: sp.id });
+assert.ok(so.sessions_ended === 0 && so.revoked_at);
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_id], ['player.sign_out', sp.id]);
+await expectError(rpc(spOld, 'me'), 'session_revoked');
+await expectError(rpc(spOld, 'withdraw_state'), 'session_revoked');
+await expectError(rpc(spOld, 'rb_play', { p_stake: 5, p_pick: 'red' }), 'session_revoked');
+// Row Level Security (and so Realtime) refuses the signed-out token too.
+await fund(sp, 10);
+const rowsSeen = async (who, table) => (await as(db, who, `select user_id from public.${table}`)).length;
+for (const table of ['wallets', 'wallet_transactions', 'live_user_signals']) {
+  assert.equal(await rowsSeen(spOld, table), 0, `${table}: a signed-out token reads nothing`);
+  assert.ok(await rowsSeen(sp, table) > 0, `${table}: a token from after the sign-out reads its rows`);
+}
+assert.deepEqual([(await as(db, spOld, `select id from public.profiles`)).length, (await as(db, sp, `select id from public.profiles`)).length], [0, 1]);
+for (const table of ['deposits', 'withdrawals', 'investments', 'favorite_games']) {
+  assert.equal((await as(db, spOld, `select user_id from public.${table}`)).length, 0, table);
+}
+await expectError(as(db, spOld, `insert into public.favorite_games (user_id, game) values ($1, 'aviator')`, [sp.id]), 'row-level security');
+ok('a signed-out token reads none of the player\'s rows (profile, wallet, ledger, deposits, withdrawals, favourites, signals)');
+assert.equal(await rpc(SERVICE, 'session_revoked', { p_user: sp.id, p_signed_in_at: nowSec() - 120 }), true);
+assert.equal(await rpc(SERVICE, 'session_revoked', { p_user: sp.id, p_signed_in_at: nowSec() + 1 }), false);
+assert.equal(await rpc(SERVICE, 'session_revoked', { p_user: pl.id, p_signed_in_at: nowSec() - 120 }), false);
+await expectError(rpc(sp, 'session_revoked', { p_user: sp.id, p_signed_in_at: 1 }), 'permission denied');
+const spNew = { ...sp, session: uuid() };
+assert.equal((await rpc(spNew, 'me')).session_verified, false, 'signing in again works; the device check runs again');
+assert.equal((await verify(spNew, { did: sp.did, fp: sp.fp, hw: sp.hw, ip: sp.ip, components: sp.components, session: spNew.session })).ok, true);
+assert.equal((await rpc(spNew, 'me')).session_verified, true);
+await expectError(rpc(admin, 'admin_sign_out_user', { p_user: admin.id }), 'cannot_sign_out_self');
+// With Supabase Auth's sessions table (absent in this harness): signed-out sessions fail the device
+// check and Bottle Flip, and a sign-out deletes them.
+await q(`create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now())`);
+const authSession = uuid();
+await q(`insert into auth.sessions (id, user_id) values ($1, $2)`, [authSession, sp.id]);
+const spDevice = (session) => ({ did: sp.did, fp: sp.fp, hw: sp.hw, ip: sp.ip, components: sp.components, session });
+assert.equal((await verify(sp, spDevice(authSession))).ok, true);
+assert.equal((await verify(sp, spDevice(uuid()))).reason, 'session_revoked', 'a session Supabase Auth no longer has');
+await expectError(flip(sp, spNew.session), 'session_revoked');
+await q(`update auth.sessions set created_at = now() - interval '1 hour' where id = $1`, [authSession]);
+assert.equal((await verify(sp, spDevice(authSession))).reason, 'session_revoked', 'a session from before the sign-out');
+assert.equal((await rpc(admin, 'admin_sign_out_user', { p_user: sp.id })).sessions_ended, 1);
+assert.equal(await count(`auth.sessions where user_id = $1`, [sp.id]), 0);
+// When Row Level Security hides auth.sessions' rows from these functions (their owner can read
+// the table but doesn't bypass RLS), a session is unknown: it counts as fine, nobody is locked
+// out, and a sign-out deletes nothing it can't see.
+const liveSession = uuid();
+await q(`insert into auth.sessions (id, user_id) values ($1, $2)`, [liveSession, sp.id]);
+await db.exec(`create role fn_owner nologin nobypassrls; grant usage on schema auth to fn_owner;
+  grant select, delete on auth.sessions to fn_owner;
+  grant execute on function public.signed_in_before_revoke(uuid, timestamptz) to fn_owner;
+  alter function public.auth_session_revoked(uuid, uuid) owner to fn_owner;
+  alter function public.end_auth_sessions(uuid) owner to fn_owner;
+  alter table auth.sessions enable row level security;`);
+try {
+  assert.equal((await verify(sp, spDevice(liveSession))).ok, true, 'rows hidden by RLS: not refused');
+  assert.equal((await as(db, SERVICE, `select public.auth_session_revoked($1, $2) as r`, [sp.id, uuid()]))[0].r, false);
+  assert.equal((await rpc(admin, 'admin_sign_out_user', { p_user: sp.id })).sessions_ended, 0);
+  assert.equal(await count(`auth.sessions where user_id = $1`, [sp.id]), 1);
+} finally {
+  await db.exec(`alter function public.auth_session_revoked(uuid, uuid) owner to current_user;
+    alter function public.end_auth_sessions(uuid) owner to current_user;
+    alter table auth.sessions disable row level security; drop owned by fn_owner; drop role fn_owner;`);
+}
+ok('auth.sessions hidden by Row Level Security counts as unknown: no lockout, nothing deleted');
+await q(`drop table auth.sessions`);
+await rpc(admin, 'admin_update_user', { p_user: sp.id, p_status: 'suspended' });
+assert.ok((await rpc(admin, 'admin_user', { p_user: sp.id })).profile.sessions_revoked_at);
+await rpc(admin, 'admin_update_user', { p_user: sp.id, p_status: 'active' });
+ok('signing a player out everywhere (or suspending them) ends every session: me(), the API, the device check and Bottle Flip refuse it');
+
+// Maintenance
+const avNow = await rpc(pl, 'aviator_state');
+await q(`update public.aviator_rounds set crash_point = 50, betting_opens_at = now() - interval '1 second', flight_starts_at = now() + interval '30 seconds',
+  crash_at = now() + interval '90 seconds', ends_at = now() + interval '93 seconds' where id = $1`, [avNow.round.id]);
+const plBet = await rpc(pl, 'aviator_bet', { p_slot: 0, p_amount: 5 });
+const plBet2 = await rpc(pl, 'aviator_bet', { p_slot: 1, p_amount: 5 });
+assert.deepEqual([plBet.bet.status, plBet2.bet.status], ['placed', 'placed']);
+let sw = await rpc(admin, 'admin_set_switch', { p_switch: 'maintenance', p_on: true, p_message: 'Back at 6' });
+assert.deepEqual(sw.maintenance, { enabled: true, message: 'Back at 6' });
+await expectError(rpc(admin, 'admin_set_switch', { p_switch: 'lights', p_on: true }), 'invalid_switch');
+await expectError(rpc(pl, 'rb_play', { p_stake: 5, p_pick: 'red' }), 'maintenance');
+await expectError(rpc(pl, 'aviator_bet', { p_slot: 1, p_amount: 5 }), 'maintenance');
+await expectError(rpc(pl, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000001' }), 'maintenance');
+await expectError(rpc(pl, 'player_guard'), 'maintenance');
+await expectError(flip(pl), 'maintenance');
+assert.equal((await rpc(pl, 'me')).id, pl.id, 'me() still answers');
+await rpc(pl, 'aviator_cancel', { p_bet: plBet2.bet.id });
+await rpc(pl, 'cancel_deposit', { p_deposit: plDep.id });
+await q(`update public.aviator_rounds set flight_starts_at = now() - interval '2 seconds' where id = $1`, [avNow.round.id]);
+assert.equal((await rpc(pl, 'aviator_cashout', { p_bet: plBet.bet.id })).bet.status, 'cashed');
+await rpc(admin, 'rb_play', { p_stake: 5, p_pick: 'red' });
+await flip(admin);
+sw = await rpc(admin, 'admin_set_switch', { p_switch: 'maintenance', p_on: false });
+assert.deepEqual(sw.maintenance, { enabled: false, message: 'Back at 6' }, 'the message stays when none is given');
+await rpc(pl, 'rb_play', { p_stake: 5, p_pick: 'red' });
+ok('maintenance: players are refused (Bottle Flip too) but can still cash out, cancel and get refunds; admins carry on');
+
+// Pausing a game, holding one player's play
+const aviatorTag = (await rpc(admin, 'admin_games_catalog')).find((g) => g.slug === 'aviator').tag;
+await rpc(admin, 'admin_update_game', { p_slug: 'red-or-black', p_active: false });
+await expectError(rpc(pl, 'rb_play', { p_stake: 5, p_pick: 'red' }), 'game_paused');
+assert.deepEqual((await rpc(pl, 'games_catalog')).map((g) => [g.slug, g.active]),
+  [['aviator', true], ['red-or-black', false], ['bottle-flip', true]]);
+au = await lastAudit();
+assert.deepEqual([au.actor, au.action, au.target_id], ['admin', 'game.update', 'red-or-black']);
+const avP = await rpc(pl, 'aviator_state');
+await q(`update public.aviator_rounds set crash_point = 50, betting_opens_at = now() - interval '1 second', flight_starts_at = now() + interval '30 seconds',
+  crash_at = now() + interval '90 seconds', ends_at = now() + interval '93 seconds' where id = $1`, [avP.round.id]);
+const keepBet = await rpc(pl, 'aviator_bet', { p_slot: 0, p_amount: 5 });
+const dropBet = await rpc(pl, 'aviator_bet', { p_slot: 1, p_amount: 5 });
+await rpc(admin, 'admin_update_game', { p_slug: 'aviator', p_active: false });
+await rpc(pl, 'aviator_cancel', { p_bet: dropBet.bet.id });
+await expectError(rpc(pl, 'aviator_bet', { p_slot: 1, p_amount: 5 }), 'game_paused');
+await q(`update public.aviator_rounds set flight_starts_at = now() - interval '2 seconds' where id = $1`, [avP.round.id]);
+assert.equal((await rpc(pl, 'aviator_cashout', { p_bet: keepBet.bet.id })).bet.status, 'cashed', 'a paused game still cashes out and cancels');
+await rpc(admin, 'admin_update_game', { p_slug: 'bottle-flip', p_active: false });
+await expectError(flip(pl), 'game_paused');
+for (const slug of ['aviator', 'red-or-black', 'bottle-flip']) await rpc(admin, 'admin_update_game', { p_slug: slug, p_active: true });
+await expectError(rpc(admin, 'admin_update_game', { p_slug: 'poker', p_active: true }), 'game_not_found');
+const tagged = await rpc(admin, 'admin_update_game', { p_slug: 'aviator', p_tag: '', p_sort: 1 });
+assert.deepEqual([tagged.tag, tagged.sort, tagged.active], ['', 1, true]);
+await rpc(admin, 'admin_update_game', { p_slug: 'aviator', p_tag: aviatorTag });
+assert.deepEqual(Object.keys((await rpc(admin, 'admin_games_catalog'))[0]).sort(),
+  ['active', 'category', 'slug', 'sort', 'subtitle', 'tag', 'tag_style', 'title']);
+const held = await rpc(admin, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: true, p_reason: 'Taking a break' });
+assert.deepEqual(held, { id: pl.id, withdraw_hold: false, withdraw_hold_reason: null, play_hold: true, play_hold_reason: 'Taking a break' });
+await expectError(rpc(pl, 'rb_play', { p_stake: 5, p_pick: 'red' }), 'play_held');
+await expectError(rpc(pl, 'aviator_bet', { p_slot: 0, p_amount: 5 }), 'play_held');
+await expectError(flip(pl), 'play_held');
+await expectError(rpc(admin, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'snooze', p_hold: true }), 'invalid_request');
+await rpc(admin, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: false });
+await rpc(pl, 'rb_play', { p_stake: 5, p_pick: 'red' });
+ok('a paused game takes no new bets but still cashes out and cancels (it stays listed, inactive); one player\'s play can be held');
+
+// Quick switches and the status card
+const events0 = await count('public.device_events');
+sw = await rpc(admin, 'admin_set_switch', { p_switch: 'signups', p_on: false, p_message: 'Full for today' });
+assert.deepEqual(sw.signups, { open: false, message: 'Full for today' });
+const [{ device_reserve_signup: closedSignup }] = await as(db, SERVICE, `select public.device_reserve_signup($1, $2, $3, $4, $5, $6)`,
+  [[uuid()], sha(uuid()), sha(uuid()), '102.211.0.1', 'Mozilla/5.0 test', '{}']);
+assert.deepEqual(closedSignup, { ok: false, reason: 'signups_paused' });
+assert.equal(await count('public.device_events'), events0, 'a closed sign-up logs nothing');
+await rpc(admin, 'admin_set_switch', { p_switch: 'signups', p_on: true });
+sw = await rpc(admin, 'admin_set_switch', { p_switch: 'deposits_momo', p_on: false });
+assert.equal(sw.deposits.momo, false);
+await expectError(rpc(pl, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000001' }), 'method_unavailable');
+await rpc(admin, 'admin_set_switch', { p_switch: 'deposits_momo', p_on: true });
+sw = await rpc(admin, 'admin_set_switch', { p_switch: 'withdrawals', p_on: false, p_message: 'Back on Monday' });
+assert.deepEqual([sw.withdrawals.paused, sw.withdrawals.pause_message, sw.withdrawals.open_now, sw.withdrawals.next_open_at], [true, 'Back on Monday', true, null]);
+await expectError(rpc(pl, 'request_withdrawal', { p_amount: 100 }), 'withdrawals_paused');
+sw = await rpc(admin, 'admin_set_switch', { p_switch: 'withdrawals', p_on: true });
+assert.equal(sw.withdrawals.paused, false);
+assert.deepEqual(sw.games.map((g) => [g.slug, g.active]), [['aviator', true], ['red-or-black', true], ['bottle-flip', true]]);
+assert.equal(typeof sw.live_players, 'number');
+await expectError(rpc(pl, 'admin_set_switch', { p_switch: 'maintenance', p_on: true }), 'forbidden');
+ok('quick switches: maintenance, sign-ups (refused without logging anything), MoMo or crypto deposits, withdrawals');
+
+// Withdrawal rules, in order
+const wp = await fresh('Rule Player');
+await fund(wp, 2000);
+const rules = (patch) => put('withdraw_rules', { ...wrDefault, ...patch });
+const wreq = (amount) => rpc(wp, 'request_withdrawal', { p_amount: amount });
+const wrules = async () => (await rpc(wp, 'withdraw_state')).rules;
+const [{ dow }] = await q(`select extract(dow from now() at time zone 'Africa/Accra')::int as dow`);
+await rules({ paused: true, pause_message: 'Bank holiday' });
+await rpc(admin, 'admin_set_player_hold', { p_user: wp.id, p_kind: 'withdraw', p_hold: true, p_reason: 'Checking documents' });
+await expectError(wreq(100), 'withdrawals_paused');
+let wr = await wrules();
+assert.deepEqual(Object.keys(wr).sort(), ['account_ok_at', 'cooldown_minutes', 'cooldown_until', 'daily_amount', 'daily_count', 'days',
+  'deposit_wagering', 'end', 'held', 'held_reason', 'max_pending', 'method_enabled', 'min_account_age_hours', 'next_open_at',
+  'pause_message', 'paused', 'payout_change_hold_hours', 'payout_ok_at', 'pending', 'start', 'today_amount', 'today_count']);
+assert.deepEqual([wr.paused, wr.pause_message, wr.held, wr.held_reason, wr.days, wr.start, wr.end, wr.max_pending],
+  [true, 'Bank holiday', true, 'Checking documents', [0, 1, 2, 3, 4, 5, 6], 0, 24, 3]);
+await rules({ methods: { ...wrDefault.methods, mtn: false }, min_account_age_hours: 48 });
+await expectError(wreq(100), 'withdrawals_held');
+await rpc(admin, 'admin_set_player_hold', { p_user: wp.id, p_kind: 'withdraw', p_hold: false });
+await put('withdraw_hours', { start: 0, end: 24, days: [(dow + 1) % 7] });
+await expectError(wreq(100), 'payout_account_missing');
+await rpc(wp, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100001', p_name: 'Rule Player' });
+await expectError(wreq(100), 'withdraw_method_paused');
+assert.equal((await wrules()).method_enabled, false);
+await rules({ min_account_age_hours: 48 });
+await expectError(wreq(100), 'withdrawals_closed');
+wr = await wrules();
+const [{ tomorrow }] = await q(`select public.epoch_ms(((now() at time zone 'Africa/Accra')::date + 1)::timestamp at time zone 'Africa/Accra') as tomorrow`);
+assert.deepEqual([wr.next_open_at, wr.days], [Number(tomorrow), [(dow + 1) % 7]]);
+await put('withdraw_hours', { start: 0, end: 24 });
+await expectError(wreq(100), 'account_too_new');
+assert.ok((await wrules()).account_ok_at > Date.now() + 47 * 3600e3);
+await q(`update public.profiles set created_at = now() - interval '49 hours' where id = $1`, [wp.id]);
+wr = await wrules();
+assert.deepEqual([wr.account_ok_at, wr.next_open_at, wr.payout_ok_at], [null, null, null]);
+const w1 = await wreq(100);
+assert.equal(w1.status, 'pending', 'a first payout account is never held');
+await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: w1.id, p_paid: true, p_payout_reference: 'MOMO-R1' });
+await rpc(wp, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100002', p_name: 'Rule Player' });
+await expectError(wreq(10), 'payout_recently_changed');
+wr = await wrules();
+assert.ok(wr.payout_ok_at > Date.now() + 23 * 3600e3 && wr.payout_change_hold_hours === 24);
+await q(`update public.profiles set payout_updated_at = now() - interval '25 hours' where id = $1`, [wp.id]);
+assert.equal((await wrules()).payout_ok_at, null);
+await put('withdraw_requires_deposit', true);
+await expectError(wreq(10), 'amount_out_of_range');
+await expectError(wreq(100), 'deposit_required');
+await put('withdraw_requires_deposit', false);
+const w2 = await wreq(100);
+await rules({ max_pending: 1, cooldown_minutes: 1 });
+await expectError(wreq(100), 'too_many_pending');
+await rules({ cooldown_minutes: 1, daily_count: 2 });
+await expectError(wreq(100), 'withdraw_cooldown');
+assert.ok((await wrules()).cooldown_until > Date.now());
+await q(`update public.withdrawals set created_at = now() - interval '2 minutes' where user_id = $1`, [wp.id]);
+assert.equal((await wrules()).cooldown_until, null);
+await expectError(wreq(100), 'daily_withdraw_count');
+wr = await wrules();
+assert.deepEqual([wr.today_count, wr.today_amount, wr.pending], [2, 200, 1]);
+await rules({ daily_amount: 250 });
+await expectError(wreq(100), 'daily_withdraw_amount');
+await rpc(wp, 'cancel_withdrawal', { p_withdrawal: w2.id });
+assert.deepEqual([(await wrules()).today_count], [1], 'cancelled requests do not count');
+await q(`update public.withdrawals set created_at = now() - interval '1 day' where user_id = $1`, [wp.id]);
+await rules({ daily_count: 1, daily_amount: 5000, cooldown_minutes: 60 });
+await expectError(wreq(4000), 'insufficient_funds');
+const wdep = await rpc(wp, 'create_deposit', { p_method: 'mtn', p_amount: 300, p_payer_phone: '0559100001' });
+await q(`update public.deposits set status = 'completed' where id = $1`, [wdep.id]);
+const lockedOf = async (who) => Number((await q(`select public.bonus_locked($1) as b`, [who.id]))[0].b);
+assert.equal(await lockedOf(wp), 0);
+await rules({ deposit_wagering: 2 });
+// Deposits 300, of which 100 was already paid out: 200 x 2 to play through.
+assert.equal(await lockedOf(wp), 400);
+const wsx = await rpc(wp, 'withdraw_state');
+assert.deepEqual([Number(wsx.bonus_locked), Number(wsx.withdrawable), wsx.rules.deposit_wagering], [400, 1800, 2]);
+await expectError(wreq(1900), 'bonus_locked');
+await rpc(wp, 'rb_play', { p_stake: 50, p_pick: 'red' });
+assert.equal(await lockedOf(wp), 350);
+await rules({});
+assert.equal(await lockedOf(wp), 0);
+const w3 = await wreq(100);
+assert.deepEqual([w3.status, Number(w3.amount)], ['pending', 100]);
+ok('withdrawal rules apply at once and in order: pause, hold, account, method, days, account age, payout change, amount, deposit, pending, cooldown, daily count and amount, balance, deposit play-through');
+
+// Deposit play-through: buying a plan counts as playing, and deposits already paid back out
+// don't count again.
+const completedDeposit = async (who, amount, phone) => {
+  const d = await rpc(who, 'create_deposit', { p_method: 'mtn', p_amount: amount, p_payer_phone: phone });
+  await q(`update public.deposits set status = 'completed' where id = $1`, [d.id]);
+};
+const cheapPlan = (await q(`select id, price from public.investment_plans where status = 'open' order by price limit 1`))[0];
+const investor = await fresh('Plan Investor');
+await completedDeposit(investor, Number(cheapPlan.price), '0559100011');
+await rpc(investor, 'plan_buy', { p_plan: cheapPlan.id });
+await q(`select public.wallet_apply($1, 60, 'yield', 'plan income')`, [investor.id]);
+await rules({ deposit_wagering: 1 });
+let invState = await rpc(investor, 'withdraw_state');
+assert.deepEqual([Number(invState.balance), Number(invState.bonus_locked), Number(invState.withdrawable)], [60, 0, 60]);
+await rpc(investor, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100011', p_name: 'Plan Investor' });
+assert.equal((await rpc(investor, 'request_withdrawal', { p_amount: 60 })).status, 'pending', 'plan income can be withdrawn');
+await rules({});
+const oldPlayer = await fresh('Old Player');
+await completedDeposit(oldPlayer, 1000, '0559100012');
+await rpc(oldPlayer, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100012', p_name: 'Old Player' });
+const oldW = await rpc(oldPlayer, 'request_withdrawal', { p_amount: 1000 });
+await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: oldW.id, p_paid: true, p_payout_reference: 'MOMO-OLD' });
+await rules({ deposit_wagering: 1 });
+await completedDeposit(oldPlayer, 100, '0559100012');
+await q(`select public.wallet_apply($1, -100, 'bet', 'red_or_black'), public.wallet_apply($1, 200, 'win', 'red_or_black')`, [oldPlayer.id]);
+assert.equal(await lockedOf(oldPlayer), 0, 'the 1000 deposited and paid out before is not locked again');
+await q(`select public.wallet_apply($1, -50, 'stake', 'pool'), public.wallet_apply($1, 50, 'stake_return', 'matured')`, [oldPlayer.id]);
+await completedDeposit(oldPlayer, 100, '0559100012');
+assert.equal(await lockedOf(oldPlayer), 100, 'a stake that came back is not play');
+await rules({});
+ok('deposit play-through counts plan purchases as play and leaves out deposits already paid back out');
+
+// Automatic USDT payouts stop while withdrawals are paused (or in maintenance) and hold a held player's
+await put('crypto_auto', { ...savedSettings.crypto_auto, networks: { ...savedSettings.crypto_auto.networks, TRC20: true } });
+await rules({ paused: true });
+assert.deepEqual(await rpc(SERVICE, 'crypto_payout_due', { p_network: 'TRC20' }), { due: false, reason: 'paused' });
+await rules({});
+await put('maintenance', { enabled: true, message: '' });
+assert.equal((await rpc(SERVICE, 'crypto_payout_due', { p_network: 'TRC20' })).reason, 'paused');
+await put('maintenance', { enabled: false, message: '' });
+const [{ id: heldPayout }] = await q(`insert into public.withdrawals (reference, user_id, method, destination, amount, fee, net_amount, network,
+    crypto_amount, crypto_fee, crypto_state, created_at, account_name)
+  values ('WDR-HOLDTEST', $1, 'usdt_trc20', 'TQwcH969ZGzrDcZCPrFsGqLrwqoQM8caKY', 100, 0, 100, 'TRC20', 5, 2, 'queued', now() - interval '3 days', 'Rule Player')
+  returning id`, [wp.id]);
+await rpc(admin, 'admin_set_player_hold', { p_user: wp.id, p_kind: 'withdraw', p_hold: true });
+await rpc(SERVICE, 'crypto_payout_due', { p_network: 'TRC20' });
+assert.deepEqual((await q(`select crypto_state, crypto_hold from public.withdrawals where id = $1`, [heldPayout]))[0],
+  { crypto_state: 'held', crypto_hold: 'withdraw_hold' });
+await q(`delete from public.withdrawals where id = $1`, [heldPayout]);
+await rpc(admin, 'admin_set_player_hold', { p_user: wp.id, p_kind: 'withdraw', p_hold: false });
+await put('crypto_auto', savedSettings.crypto_auto);
+ok('automatic USDT payouts stop while withdrawals are paused or in maintenance, and a held player\'s are held');
+
+// MoMo: trusted senders, real transaction ids, a cap on automatic credits
+const att = await fresh('Momo Attacker');
+const victim = await fresh('Momo Victim');
+const ad = await rpc(att, 'create_deposit', { p_method: 'mtn', p_amount: 77, p_payer_phone: '0559000099' });
+let sms = await ingest({ p_sender: '+233241112222', p_body: mtnSms(77, '41230000001', 'KOFI BOAKYE', ad.pay_code),
+  p_amount: 77, p_transaction_id: '41230000001', p_sender_name: 'KOFI BOAKYE' });
+assert.deepEqual([sms.status, sms.deposit_id], ['ignored', null]);
+assert.equal((await q(`select note from public.momo_sms where id = $1`, [sms.id]))[0].note, 'untrusted_sender');
+sms = await ingest({ p_sender: 'NotMoMo', p_body: mtnSms(77, '41230000009', 'KOFI BOAKYE', ad.pay_code), p_amount: 77,
+  p_transaction_id: '41230000009', p_sender_name: 'KOFI BOAKYE' });
+assert.equal(sms.status, 'ignored');
+assert.equal((await q(`select status from public.deposits where id = $1`, [ad.id]))[0].status, 'awaiting_payment');
+for (const ref of ['Payment', '100.00', 'GHS', '12345', 'AB-1234']) {
+  await expectError(rpc(att, 'submit_deposit_reference', { p_deposit: ad.id, p_tx_reference: ref, p_payer_name: 'Att Acker' }), 'invalid_reference');
+}
+await expectError(rpc(att, 'submit_deposit_reference', { p_deposit: ad.id, p_tx_reference: '41239999999' }), 'invalid_payer_name');
+// A deposit submitted before these rules, with a word of the SMS as its "transaction id" and no name
+await q(`update public.deposits set status = 'pending', tx_reference = 'Payment' where id = $1`, [ad.id]);
+sms = await ingest({ p_body: mtnSms(77, '41230000002', 'ABENA MENSAH'), p_amount: 77, p_transaction_id: '41230000002', p_sender_name: 'ABENA MENSAH' });
+assert.equal(sms.status, 'unmatched');
+sms = await ingest({ p_body: `Payment received for GHS 77.00 from ABENA MENSAH. Ref 2.`, p_amount: 77, p_sender_name: 'ABENA MENSAH' });
+assert.equal(sms.status, 'unmatched', 'a word of the SMS is no transaction id');
+const vd = await rpc(victim, 'create_deposit', { p_method: 'mtn', p_amount: 77, p_payer_phone: '0559000098' });
+await rpc(victim, 'submit_deposit_reference', { p_deposit: vd.id, p_tx_reference: '41230000004', p_payer_name: 'Momo Victim' });
+sms = await ingest({ p_body: mtnSms(77, '41230000004', 'MOMO VICTIM'), p_amount: 77, p_transaction_id: '41230000004', p_sender_name: 'MOMO VICTIM' });
+assert.deepEqual([sms.status, sms.deposit_id], ['matched', vd.id], 'a real transaction id with the payer\'s name still matches');
+await put('momo_match', { ...savedSettings.momo_match, auto_max: 100 });
+const bigD = await rpc(victim, 'create_deposit', { p_method: 'mtn', p_amount: 150, p_payer_phone: '0559000098' });
+const vBal = Number((await rpc(victim, 'me')).balance);
+sms = await ingest({ p_body: mtnSms(150, '41230000005', 'MOMO VICTIM', bigD.pay_code), p_amount: 150, p_transaction_id: '41230000005', p_sender_name: 'MOMO VICTIM' });
+assert.deepEqual([sms.status, sms.deposit_id], ['matched', bigD.id]);
+assert.equal((await q(`select status from public.deposits where id = $1`, [bigD.id]))[0].status, 'pending', 'above auto_max it waits for an admin');
+assert.equal(Number((await rpc(victim, 'me')).balance), vBal);
+await rpc(admin, 'admin_review_deposit', { p_deposit: bigD.id, p_approve: true });
+assert.equal(Number((await rpc(victim, 'me')).balance), vBal + 150);
+await put('momo_match', savedSettings.momo_match);
+const trusted = await rpc(admin, 'admin_trust_sms_sender', { p_sender: 'NotMoMo' });
+assert.ok(trusted.senders.includes('NotMoMo'));
+assert.equal((await rpc(admin, 'admin_trust_sms_sender', { p_sender: ' notmomo ' })).senders.length, trusted.senders.length);
+await expectError(rpc(admin, 'admin_trust_sms_sender', { p_sender: '+233241112222' }), 'invalid_request');
+sms = await ingest({ p_sender: 'notMOMO', p_body: mtnSms(12, '41230000006', 'NOBODY'), p_amount: 12, p_transaction_id: '41230000006' });
+assert.equal(sms.status, 'unmatched');
+await rpc(att, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000099' });
+await rpc(att, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000099' });
+await expectError(rpc(att, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000099' }), 'too_many_open_deposits');
+ok('MoMo: SMS from untrusted senders never credit, a transaction id must be a real one with the payer\'s name, big payments wait for an admin');
+
+// Promo codes: limited guesses
+const pg = await fresh('Promo Guesser');
+for (let i = 0; i < 10; i += 1) {
+  assert.deepEqual(await rpc(pg, 'redeem_promo', { p_code: `GUESS${i}` }), { ok: false, error: 'invalid_code' });
+}
+await expectError(rpc(pg, 'redeem_promo', { p_code: 'WELCOME50' }), 'too_many_attempts');
+await q(`update public.promo_attempts set at = now() - interval '61 minutes' where user_id = $1`, [pg.id]);
+const won = await rpc(pg, 'redeem_promo', { p_code: 'WELCOME50' });
+assert.deepEqual([won.ok, Number(won.reward)], [true, 50]);
+await expectError(rpc(pg, 'redeem_promo', { p_code: 'WELCOME50' }), 'code_used');
+assert.equal(await count(`public.promo_attempts where user_id = $1`, [pg.id]), 10);
+const later = await rpc(admin, 'admin_save_promo', { p_code: 'later5', p_reward: 5, p_starts_at: new Date(Date.now() + 86400e3).toISOString() });
+assert.ok(later.starts_at && later.code === 'LATER5');
+assert.ok((await rpc(admin, 'admin_promos')).find((p) => p.code === 'LATER5').starts_at);
+assert.deepEqual(await rpc(pg, 'redeem_promo', { p_code: 'LATER5' }), { ok: false, error: 'invalid_code' });
+await expectError(rpc(admin, 'admin_save_promo', { p_code: 'BAD1', p_reward: 5, p_starts_at: '2030-01-02', p_expires_at: '2030-01-01' }), 'invalid_setting_value');
+assert.deepEqual(await rpc(admin, 'admin_delete_promo', { p_code: 'LATER5' }), { deleted: true });
+assert.deepEqual(await rpc(admin, 'admin_delete_promo', { p_code: 'WELCOME50' }), { deleted: false });
+assert.equal((await q(`select active from public.promo_codes where code = 'WELCOME50'`))[0].active, false);
+await expectError(rpc(admin, 'admin_delete_promo', { p_code: 'NOSUCH' }), 'invalid_code');
+assert.equal(await count(`pg_proc where proname = 'admin_save_promo'`), 1, 'the old five-argument version is gone');
+ok('promo codes: 10 wrong guesses an hour, a wrong code never says why; codes get start dates and can be deleted');
+
+// Tasks, bonuses, payout accounts, devices, stale deposits
+const tasks = await rpc(admin, 'admin_tasks');
+assert.ok(tasks.metrics.includes('bf_wins') && tasks.icons.includes('task_alt') && tasks.tasks.some((t) => t.id === 'aviator'));
+assert.equal(tasks.tasks.find((t) => t.id === 'rb-rounds').claims_total, 1);
+const taskIn = { title: 'Flip 3 bottles', detail: 'Any stake', icon: 'sports_bar', reward: 2, goal: 3, metric: 'bf_flips' };
+const nt = await rpc(admin, 'admin_save_task', { p_task: JSON.stringify(taskIn) });
+assert.deepEqual([nt.id, nt.href, nt.active, nt.available, nt.claims_total], ['flip-3-bottles', '/games/bottle-flip', true, true, 0]);
+assert.equal((await rpc(admin, 'admin_save_task', { p_task: JSON.stringify(taskIn) })).id, 'flip-3-bottles-2');
+for (const bad of [{ icon: 'skull' }, { reward: 0 }, { goal: 1.5 }, { metric: 'logins' }, { href: 'https://evil.example' }, { href: '//evil.example' },
+  { title: 'x' }, { id: 'Bad Id' }]) {
+  await expectError(rpc(admin, 'admin_save_task', { p_task: JSON.stringify({ ...taskIn, ...bad }) }), 'invalid_task');
+}
+const nt2 = await rpc(admin, 'admin_save_task', { p_task: JSON.stringify({ ...nt, title: 'Flip 4 bottles', goal: 4 }) });
+assert.deepEqual([nt2.id, nt2.goal, nt2.title], ['flip-3-bottles', 4, 'Flip 4 bottles']);
+assert.deepEqual(await rpc(admin, 'admin_delete_task', { p_id: nt.id }), { deleted: true });
+assert.deepEqual(await rpc(admin, 'admin_delete_task', { p_id: 'flip-3-bottles-2' }), { deleted: true });
+assert.deepEqual(await rpc(admin, 'admin_delete_task', { p_id: 'rb-rounds' }), { deleted: false });
+assert.equal((await q(`select active from public.daily_tasks where id = 'rb-rounds'`))[0].active, false);
+await q(`update public.daily_tasks set active = true where id = 'rb-rounds'`);
+await expectError(rpc(pl, 'admin_tasks'), 'forbidden');
+await put('bonus_wagering', 1);
+const bp = await fresh('Bonus Receiver');
+await expectError(rpc(admin, 'admin_give_bonus', { p_user: bp.id, p_amount: 0, p_note: 'Sorry' }), 'amount_out_of_range');
+await expectError(rpc(admin, 'admin_give_bonus', { p_user: bp.id, p_amount: 20, p_note: 'x' }), 'note_required');
+assert.equal(Number((await rpc(admin, 'admin_give_bonus', { p_user: bp.id, p_amount: 20, p_note: 'Sorry for the wait' })).balance), 20);
+assert.equal(await lockedOf(bp), 20, 'a bonus has to be played through');
+assert.equal((await q(`select kind from public.wallet_transactions where user_id = $1`, [bp.id]))[0].kind, 'promo');
+await put('bonus_wagering', 0);
+await expectError(rpc(admin, 'admin_clear_payout_account', { p_user: wp.id }), 'withdrawal_pending');
+await rpc(wp, 'cancel_withdrawal', { p_withdrawal: w3.id });
+assert.deepEqual(await rpc(admin, 'admin_clear_payout_account', { p_user: wp.id }), { ok: true });
+assert.equal((await rpc(wp, 'withdraw_state')).account, null);
+const wpAdmin = await rpc(admin, 'admin_user', { p_user: wp.id });
+assert.deepEqual([wpAdmin.profile.withdraw_hold, wpAdmin.profile.play_hold, wpAdmin.profile.is_owner, wpAdmin.profile.sessions_revoked_at],
+  [false, false, false, null]);
+assert.ok('withdraw_hold' in (await rpc(admin, 'admin_users', { p_search: 'Rule Player' })).users[0]);
+await q(`insert into public.device_allow (key, note) values ('sig:test-allow', 'Shared family phone')`);
+assert.ok((await rpc(admin, 'admin_device_allows')).some((x) => x.key === 'sig:test-allow' && x.note === 'Shared family phone'));
+assert.deepEqual(await rpc(admin, 'admin_revoke_device_allow', { p_key: 'sig:test-allow' }), { removed: 1 });
+assert.equal((await lastAudit()).action, 'device.allow_removed');
+assert.ok((await rpc(admin, 'admin_release_devices', { p_user: sp.id })).released >= 1);
+assert.equal(await count(`public.device_claims where user_id = $1`, [sp.id]), 0);
+assert.equal((await lastAudit()).action, 'device.release');
+await q(`update public.deposits set created_at = now() - interval '3 days' where user_id = $1 and status = 'awaiting_payment'`, [att.id]);
+assert.deepEqual(await rpc(admin, 'admin_cancel_stale_deposits', { p_hours: 48 }), { cancelled: 2, hours: 48 });
+await expectError(rpc(admin, 'admin_cancel_stale_deposits', { p_hours: 0 }), 'invalid_request');
+// A deposit can still be paid (and its SMS matched) for momo_match.window_minutes (120): "older
+// than 1 hour" is raised to 2 hours.
+const latePayer = await fresh('Late Payer');
+const lateDep = await rpc(latePayer, 'create_deposit', { p_method: 'mtn', p_amount: 80, p_payer_phone: '0559100013' });
+await q(`update public.deposits set created_at = now() - interval '90 minutes' where id = $1`, [lateDep.id]);
+assert.equal((await rpc(admin, 'admin_cancel_stale_deposits', { p_hours: 1 })).hours, 2);
+assert.equal((await q(`select status from public.deposits where id = $1`, [lateDep.id]))[0].status, 'awaiting_payment');
+await q(`update public.deposits set created_at = now() - interval '3 hours' where id = $1`, [lateDep.id]);
+assert.ok((await rpc(admin, 'admin_cancel_stale_deposits', { p_hours: 1 })).cancelled >= 1);
+assert.equal((await q(`select status from public.deposits where id = $1`, [lateDep.id]))[0].status, 'cancelled');
+ok('admins edit daily tasks, give bonuses that must be played through, clear payout accounts, free devices and cancel stale deposits (never inside the SMS window)');
+
+// Deleting a user who has money history
+const gone = await fresh('Leaving Player');
+const openPlan = (await q(`select id, price from public.investment_plans where status = 'open' order by price limit 1`))[0];
+await fund(gone, 1000 + Number(openPlan.price));
+await rpc(gone, 'set_payout_account', { p_method: 'mtn', p_destination: '0559200001', p_name: 'Leaving Player' });
+await rpc(gone, 'request_withdrawal', { p_amount: 100 });
+await rpc(gone, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559200001' });
+await rpc(gone, 'plan_buy', { p_plan: openPlan.id });
+await q(`delete from auth.users where id = $1`, [gone.id]);
+assert.deepEqual(await Promise.all(['public.profiles where id = $1', 'public.deposits where user_id = $1', 'public.withdrawals where user_id = $1',
+  'public.plan_orders where user_id = $1'].map((t) => count(t, [gone.id]))), [0, 0, 0, 0]);
+ok('a user with deposits, withdrawals and plans can still be deleted');
+
+// MoMo: an SMS without a transaction id can't be claimed with a phone number as its "id" (an
+// airtime notice from a trusted sender id, or a payment whose id the reader didn't find).
+const momoThief = await fresh('Airtime Seller');
+const airDep = await rpc(momoThief, 'create_deposit', { p_method: 'mtn', p_amount: 50, p_payer_phone: '0244123456' });
+sms = await ingest({ p_body: 'You have received GHS 50.00 airtime from 233244123456. Your new airtime balance is GHS 52.10.', p_amount: 50 });
+assert.equal(sms.status, 'unmatched');
+assert.equal((await rpc(momoThief, 'submit_deposit_reference', { p_deposit: airDep.id, p_tx_reference: '233244123456', p_payer_name: 'Any Name' })).status,
+  'pending', 'an SMS without the payer\'s name');
+const noIdSms = `000001184133762 Confirmed. You have received GHS37.50 from 233201112233 - AKUA DONKOR on 2026-12-17 at 10:16:20. Your Telecel Cash balance is GHS154.30. Reference: 1.`;
+sms = await ingest({ p_sender: 'T-CASH', p_network: 'telecel', p_body: noIdSms, p_amount: 37.5, p_sender_name: 'AKUA DONKOR', p_sender_phone: '0201112233' });
+assert.equal(sms.status, 'unmatched');
+for (const ref of ['233201112233', '201112233']) {
+  const d = await rpc(momoThief, 'create_deposit', { p_method: 'telecel', p_amount: 37.5, p_payer_phone: '0244123456' });
+  assert.equal((await rpc(momoThief, 'submit_deposit_reference', { p_deposit: d.id, p_tx_reference: ref, p_payer_name: 'Akua' })).status, 'pending', ref);
+}
+assert.equal(Number((await rpc(momoThief, 'me')).balance), 0);
+const akua = await fresh('Akua Donkor');
+const akuaDep = await rpc(akua, 'create_deposit', { p_method: 'telecel', p_amount: 37.5, p_payer_phone: '0201112233' });
+const akuaSub = await rpc(akua, 'submit_deposit_reference', { p_deposit: akuaDep.id, p_tx_reference: '000001184133762', p_payer_name: 'Akua Donkor' });
+assert.deepEqual([akuaSub.status, akuaSub.match_rule], ['completed', 'transaction_id'], 'the real id found in the text still works');
+ok('MoMo: an SMS without a transaction id is never claimed with a phone number as the id (airtime notices included)');
+
+// MoMo rule 3 (cross-network, by name): one common name word, another phone number, or another
+// open deposit of the same amount is never enough.
+const crossIngest = (id, amount, name, phone, readPhone = true) => ingest({
+  p_sender: 'T-CASH', p_network: 'telecel', p_amount: amount, p_transaction_id: id, p_sender_name: name, p_cross_network: true,
+  p_sender_phone: readPhone ? `0${phone.slice(3)}` : null,
+  p_body: `${id} Confirmed. You have received GHS${amount.toFixed(2)} from MTN MOBILE MONEY with transaction reference: Transfer From: ${phone}-${name} on 2026-12-17 at 21:28:33. Your Telecel Cash balance is GHS1,007.89. Ref: 1` });
+const r3victim = await fresh('Kwaku Owusu Boakye');
+const r3thief = await fresh('Thief Person');
+const r3tdep = await rpc(r3thief, 'create_deposit', { p_method: 'telecel', p_amount: 100, p_payer_phone: '0559000200' });
+await rpc(r3thief, 'submit_deposit_reference', { p_deposit: r3tdep.id, p_tx_reference: 'X-123456', p_payer_name: 'Boakye' });
+const r3vdep = await rpc(r3victim, 'create_deposit', { p_method: 'telecel', p_amount: 100, p_payer_phone: '0531112299' });
+sms = await crossIngest('0000011980470001', 100, 'KWAKU OWUSU BOAKYE', '233531112299');
+assert.equal(sms.status, 'unmatched', 'one name word from another phone, and the payer\'s own deposit still open');
+const r3v = await rpc(r3victim, 'submit_deposit_reference', { p_deposit: r3vdep.id, p_tx_reference: '0000011980470001', p_payer_name: 'Kwaku Owusu Boakye' });
+assert.deepEqual([r3v.status, r3v.match_rule], ['completed', 'transaction_id']);
+assert.equal((await q(`select status from public.deposits where id = $1`, [r3tdep.id]))[0].status, 'pending');
+sms = await crossIngest('0000011980470002', 200, 'YAW OWUSU ANSAH', '233531112288');
+const r3thief2 = await fresh('Thief Two');
+for (const name of ['Owusu', 'Yaw Owusu Ansah']) {
+  const d = await rpc(r3thief2, 'create_deposit', { p_method: 'telecel', p_amount: 200, p_payer_phone: '0559000201' });
+  const sub = await rpc(r3thief2, 'submit_deposit_reference', { p_deposit: d.id, p_tx_reference: `REF-65432${name.length}`, p_payer_name: name });
+  assert.equal(sub.status, 'pending', `${name}: one word, or the full name from another phone`);
+}
+const r3named = await fresh('Esi Mensah');
+await rpc(r3named, 'create_deposit', { p_method: 'telecel', p_amount: 120, p_payer_phone: '0531112277' });
+const r3thief3 = await fresh('Thief Three');
+const t3dep = await rpc(r3thief3, 'create_deposit', { p_method: 'telecel', p_amount: 120, p_payer_phone: '0559000202' });
+await rpc(r3thief3, 'submit_deposit_reference', { p_deposit: t3dep.id, p_tx_reference: 'REF-654329', p_payer_name: 'Esi Mensah' });
+sms = await crossIngest('0000011980470003', 120, 'ESI MENSAH', '233531112277', false);
+assert.equal(sms.status, 'unmatched', 'another open deposit of that amount (not named yet) could be the one paid');
+const r3payer = await fresh('Ama Serwaa Boateng');
+const r3okDep = await rpc(r3payer, 'create_deposit', { p_method: 'telecel', p_amount: 210, p_payer_phone: '0531112266' });
+await rpc(r3payer, 'submit_deposit_reference', { p_deposit: r3okDep.id, p_tx_reference: 'MTN-990001', p_payer_name: 'Ama Serwaa Boateng' });
+sms = await crossIngest('0000011980470004', 210, 'AMA SERWAA BOATENG', '233531112266');
+assert.equal(sms.deposit_id, r3okDep.id, 'the full name from the payer\'s phone, the only deposit of that amount');
+assert.equal((await q(`select match_rule from public.deposits where id = $1`, [r3okDep.id]))[0].match_rule, 'name');
+ok('MoMo rule 3: a cross-network SMS needs the payer\'s full name and phone, and no other open deposit of that amount');
+
+// An untrusted SMS can't be put back into matching (and is never matched automatically); an
+// admin can still link it to a deposit on purpose.
+const fakePayer = await fresh('Fake Payer');
+const fdep = await rpc(fakePayer, 'create_deposit', { p_method: 'mtn', p_amount: 500, p_payer_phone: '0559000126' });
+sms = await ingest({ p_sender: '0244999888', p_body: mtnSms(500, '71234567890', 'FAKE PAYER', fdep.pay_code), p_amount: 500,
+  p_transaction_id: '71234567890', p_sender_name: 'FAKE PAYER' });
+assert.equal(sms.status, 'ignored');
+await expectError(rpc(admin, 'admin_set_sms_status', { p_sms: sms.id, p_status: 'unmatched' }), 'untrusted_sender');
+const smsRow = async (id) => (await q(`select status, note, deposit_id from public.momo_sms where id = $1`, [id]))[0];
+assert.deepEqual(await smsRow(sms.id), { status: 'ignored', note: 'untrusted_sender', deposit_id: null });
+assert.equal((await rpc(admin, 'admin_set_sms_status', { p_sms: sms.id, p_status: 'ignored' })).note, 'untrusted_sender', 'an empty note keeps the old one');
+await q(`update public.momo_sms set status = 'unmatched', note = null where id = $1`, [sms.id]);
+assert.equal((await rpc(fakePayer, 'submit_deposit_reference', { p_deposit: fdep.id, p_tx_reference: '71234567890', p_payer_name: 'Fake Payer' })).status,
+  'pending', 'an untrusted SMS put back by hand still matches nothing');
+assert.equal(await rpc(SERVICE, 'momo_match_sms', { p_sms: sms.id }), null);
+assert.equal(Number((await rpc(fakePayer, 'me')).balance), 0);
+assert.equal((await rpc(admin, 'admin_match_sms', { p_sms: sms.id, p_deposit: fdep.id })).status, 'completed');
+const laterDep = await rpc(fakePayer, 'create_deposit', { p_method: 'mtn', p_amount: 45, p_payer_phone: '0559000126' });
+sms = await ingest({ p_sender: 'NewMoMo', p_body: mtnSms(45, '71234567891', 'FAKE PAYER', laterDep.pay_code), p_amount: 45,
+  p_transaction_id: '71234567891', p_sender_name: 'FAKE PAYER' });
+assert.equal(sms.status, 'ignored');
+await rpc(admin, 'admin_trust_sms_sender', { p_sender: 'NewMoMo' });
+const putBack = await rpc(admin, 'admin_set_sms_status', { p_sms: sms.id, p_status: 'unmatched' });
+assert.deepEqual([putBack.status, putBack.note, putBack.deposit_id], ['matched', null, laterDep.id], 'once the sender is trusted it can go back');
+ok('an SMS from an untrusted sender can\'t be put back into matching and never matches by itself; an admin can still link it');
+
+// The placeholder sender 'unknown' (an SMS forwarded without its sender) is never trusted.
+await expectError(rpc(admin, 'admin_trust_sms_sender', { p_sender: ' Unknown ' }), 'invalid_request');
+const sendersNow = await setting('momo_senders');
+await expectError(rpc(admin, 'admin_update_setting', { p_key: 'momo_senders', p_value: JSON.stringify([...sendersNow, 'UNKNOWN']) }), 'invalid_setting_value');
+await put('momo_senders', [...sendersNow, 'unknown']);
+const unknownDep = await rpc(fakePayer, 'create_deposit', { p_method: 'mtn', p_amount: 33, p_payer_phone: '0559000126' });
+for (const [sender, id] of [['unknown', '71234567892'], [null, '71234567893']]) {
+  sms = await ingest({ p_sender: sender, p_body: mtnSms(33, id, 'FAKE PAYER', unknownDep.pay_code), p_amount: 33, p_transaction_id: id, p_sender_name: 'FAKE PAYER' });
+  assert.deepEqual([sms.status, (await q(`select sender, note from public.momo_sms where id = $1`, [sms.id]))[0]],
+    ['ignored', { sender: 'unknown', note: 'untrusted_sender' }]);
+}
+assert.equal((await q(`select status from public.deposits where id = $1`, [unknownDep.id]))[0].status, 'awaiting_payment');
+await put('momo_senders', sendersNow);
+await rpc(fakePayer, 'cancel_deposit', { p_deposit: unknownDep.id });
+const overviewNow = await rpc(admin, 'admin_overview');
+assert.equal(overviewNow.untrusted_sms, await count(`public.momo_sms where status = 'ignored' and note = 'untrusted_sender' and created_at > now() - interval '7 days'`));
+assert.ok(overviewNow.untrusted_sms >= 2);
+ok('the sender "unknown" is never trusted, and the dashboard counts SMS set aside as untrusted');
+
+// Parallel deposit requests can't all pass the open-deposit count: each takes the player's lock.
+const lockPlayer = await fresh('Lock Player');
+await db.exec('begin');
+try {
+  await db.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ role: 'authenticated', sub: lockPlayer.id,
+    session_id: lockPlayer.session, amr: [{ method: 'password', timestamp: nowSec() }] })]);
+  await db.query('set local role authenticated');
+  await db.query(`select public.create_deposit('mtn', 60, '0559000302')`);
+  await db.query('reset role');
+  const [{ held: lockHeld }] = await q(`select exists (select 1 from pg_locks l, (select hashtextextended('deposit:' || $1, 0) as k) x
+     where l.locktype = 'advisory' and l.objsubid = 1 and l.classid::text::bigint = (x.k >> 32) & 4294967295
+       and l.objid::text::bigint = x.k & 4294967295) as held`, [lockPlayer.id]);
+  assert.equal(lockHeld, true);
+} finally {
+  await db.exec('rollback');
+}
+ok('a deposit request takes the player\'s lock before counting their open deposits');
+
+// Automatic USDT payouts: checked again when the server claims one (the admin may act while it
+// prepares the payout); lifting a withdrawal hold puts the payout back in the queue.
+await put('crypto_auto', { ...savedSettings.crypto_auto, networks: { ...savedSettings.crypto_auto.networks, TRC20: true } });
+const cryptoPayee = await fresh('Crypto Payee');
+await fund(cryptoPayee, 2000);
+await rpc(cryptoPayee, 'set_payout_account', { p_method: 'usdt_trc20', p_destination: 'TQwcH969ZGzrDcZCPrFsGqLrwqoQM8caKY', p_name: 'Crypto Payee' });
+const cw = await rpc(cryptoPayee, 'request_withdrawal', { p_amount: 500 });
+assert.equal(cw.crypto_state, 'review');
+await rpc(admin, 'admin_crypto_withdrawal', { p_withdrawal: cw.id, p_action: 'approve' });
+const claim = () => rpc(SERVICE, 'crypto_payout_claim', { p_withdrawal: cw.id, p_txid: 'ab'.repeat(32), p_raw: '{}', p_from: 'THot' });
+const cwRow = async () => (await q(`select crypto_state, crypto_hold from public.withdrawals where id = $1`, [cw.id]))[0];
+await rules({ paused: true });
+assert.equal(await claim(), false, 'withdrawals paused');
+await rules({});
+await put('maintenance', { enabled: true, message: '' });
+assert.equal(await claim(), false, 'maintenance');
+await put('maintenance', { enabled: false, message: '' });
+assert.deepEqual(await cwRow(), { crypto_state: 'queued', crypto_hold: null });
+await rpc(admin, 'admin_set_player_hold', { p_user: cryptoPayee.id, p_kind: 'withdraw', p_hold: true, p_reason: 'Checking documents' });
+assert.equal(await claim(), false, 'the player was held');
+assert.deepEqual(await cwRow(), { crypto_state: 'held', crypto_hold: 'withdraw_hold' });
+await rpc(admin, 'admin_set_player_hold', { p_user: cryptoPayee.id, p_kind: 'withdraw', p_hold: false });
+assert.deepEqual(await cwRow(), { crypto_state: 'queued', crypto_hold: null }, 'lifting the hold queues it again');
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_id], ['withdrawal.requeued', cw.id]);
+await rpc(admin, 'admin_update_user', { p_user: cryptoPayee.id, p_status: 'suspended' });
+assert.equal(await claim(), false, 'the player was suspended');
+assert.deepEqual(await cwRow(), { crypto_state: 'held', crypto_hold: 'The account is suspended' });
+await rpc(admin, 'admin_update_user', { p_user: cryptoPayee.id, p_status: 'active' });
+await rpc(admin, 'admin_crypto_withdrawal', { p_withdrawal: cw.id, p_action: 'approve' });
+assert.equal(await claim(), true);
+assert.equal((await cwRow()).crypto_state, 'sending');
+await rpc(SERVICE, 'crypto_payout_result', { p_withdrawal: cw.id, p_result: 'paid' });
+await put('crypto_auto', savedSettings.crypto_auto);
+ok('a USDT payout is not claimed while withdrawals are paused or in maintenance, nor for a held or suspended player; a lifted hold re-queues it');
+
+// The payout-account change hold: after a cancelled or rejected withdrawal too, and not for
+// saving the same account again.
+const hijacked = await fresh('Hijacked Player');
+await fund(hijacked, 1000);
+await rpc(hijacked, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100021', p_name: 'Hijacked Player' });
+const hjW = await rpc(hijacked, 'request_withdrawal', { p_amount: 300 });
+await rpc(hijacked, 'cancel_withdrawal', { p_withdrawal: hjW.id });
+await rpc(hijacked, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100666', p_name: 'Thief Name' });
+await expectError(rpc(hijacked, 'request_withdrawal', { p_amount: 1000 }), 'payout_recently_changed');
+const rejectedP = await fresh('Rejected Player');
+await fund(rejectedP, 500);
+await rpc(rejectedP, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100022', p_name: 'Rejected Player' });
+const rjW = await rpc(rejectedP, 'request_withdrawal', { p_amount: 100 });
+await rpc(admin, 'admin_review_withdrawal', { p_withdrawal: rjW.id, p_paid: false, p_note: 'Network down' });
+await rpc(rejectedP, 'set_payout_account', { p_method: 'mtn', p_destination: '0559100667', p_name: 'Thief Name' });
+await expectError(rpc(rejectedP, 'request_withdrawal', { p_amount: 300 }), 'payout_recently_changed');
+await q(`update public.profiles set payout_updated_at = now() - interval '25 hours' where id = $1`, [hijacked.id]);
+await rpc(hijacked, 'set_payout_account', { p_method: 'mtn', p_destination: '+233 55 910 0666', p_name: 'Thief Name K' });
+assert.equal((await rpc(hijacked, 'withdraw_state')).rules.payout_ok_at, null, 'the same number saved again (a name fix)');
+const bep = `0x${'ab'.repeat(20)}`;
+await rpc(rejectedP, 'set_payout_account', { p_method: 'usdt_bep20', p_destination: bep, p_name: 'Rejected Player' });
+const payoutAt = async (who) => (await q(`select payout_updated_at as at from public.profiles where id = $1`, [who.id]))[0].at;
+const bepAt = await payoutAt(rejectedP);
+await rpc(rejectedP, 'set_payout_account', { p_method: 'usdt_bep20', p_destination: `0x${'AB'.repeat(20)}`, p_name: 'Rejected Player' });
+assert.deepEqual(await payoutAt(rejectedP), bepAt, 'a BNB Smart Chain address in other letter case is the same address');
+ok('a changed payout account is held after any earlier withdrawal (cancelled or rejected too), but not when the same one is saved again');
+
+// Live: private settings only signal admins; a referrer's team and a player's wallet screen hear
+// about changes.
+const priv0 = await topicRows('settings_private');
+const pub0 = await topicRows('settings');
+await rpc(admin, 'admin_update_setting', { p_key: 'admin_security', p_value: JSON.stringify({ session_hours: 12 }) });
+assert.deepEqual([await topicRows('settings_private'), await topicRows('settings')], [priv0 + 1, pub0]);
+assert.equal((await q(`select audience from public.live_topics where topic = 'settings_private' order by id desc limit 1`))[0].audience, 'admin');
+assert.equal((await as(db, pl, `select count(*)::int as n from public.live_topics where topic = 'settings_private'`))[0].n, 0);
+assert.ok((await as(db, admin, `select count(*)::int as n from public.live_topics where topic = 'settings_private'`))[0].n > 0);
+const reasonRows = (who, reason) => count(`public.live_user_signals where user_id = $1 and reason = $2`, [who.id, reason]);
+const leader = await fresh('Team Leader');
+const tm0 = await reasonRows(leader, 'team');
+const recruit = await fresh('Team Recruit', { ref: leader.code });
+assert.equal(await reasonRows(leader, 'team'), tm0 + 1, 'a friend signs up with the code');
+const recruitDep = await rpc(recruit, 'create_deposit', { p_method: 'mtn', p_amount: 60, p_payer_phone: '0559000301' });
+assert.equal(await reasonRows(leader, 'team'), tm0 + 1, 'not for a deposit that isn\'t paid');
+await q(`update public.deposits set status = 'completed' where id = $1`, [recruitDep.id]);
+assert.equal(await reasonRows(leader, 'team'), tm0 + 2, 'the friend\'s deposit completes');
+const wl0 = await reasonRows(pl, 'wallet');
+await rpc(admin, 'admin_give_bonus', { p_user: pl.id, p_amount: 5, p_note: 'Thank you' });
+await rpc(admin, 'admin_adjust_wallet', { p_user: pl.id, p_amount: -5, p_note: 'Bonus taken back' });
+assert.equal(await reasonRows(pl, 'wallet'), wl0 + 2);
+ok('private settings signal admins only (settings_private); a referrer hears about friends joining and paying; bonuses and adjustments signal the player');
+
+// Admin > Players: the owner chip, holds the player sees, who may change whom, plans, tier and name.
+const adminRows = (await rpc(admin, 'admin_users', { p_search: 'Admin' })).users;
+assert.deepEqual([adminRows.find((u) => u.id === admin.id).is_owner, adminRows.find((u) => u.id === admin2.id).is_owner], [true, false]);
+await rpc(admin, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: true, p_reason: 'Taking a break' });
+let plMe = await rpc(pl, 'me');
+assert.deepEqual([plMe.play_held, plMe.play_hold_reason], [true, 'Taking a break']);
+await rpc(admin, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: false });
+plMe = await rpc(pl, 'me');
+assert.deepEqual([plMe.play_held, plMe.play_hold_reason], [false, null]);
+const admin3 = await fresh('Third Admin');
+await q(`update public.profiles set role = 'admin' where id = $1`, [admin3.id]);
+assert.deepEqual([(await rpc(admin2, 'admin_user', { p_user: admin3.id })).can_manage, (await rpc(admin2, 'admin_user', { p_user: pl.id })).can_manage,
+  (await rpc(admin, 'admin_user', { p_user: admin3.id })).can_manage], [false, true, true]);
+const investorSeen = await rpc(admin, 'admin_user', { p_user: investor.id });
+assert.deepEqual(Object.keys(investorSeen.orders[0]).sort(),
+  ['created_at', 'daily_income', 'days', 'days_paid', 'id', 'next_income_at', 'plan_name', 'price', 'status']);
+const [{ name: cheapName }] = await q(`select name from public.investment_plans where id = $1`, [cheapPlan.id]);
+assert.deepEqual([investorSeen.orders.length, investorSeen.orders[0].plan_name, Number(investorSeen.orders[0].price), investorSeen.orders[0].status],
+  [1, cheapName, Number(cheapPlan.price), 'active']);
+assert.ok(Date.parse(investorSeen.orders[0].created_at) > 0 && Date.parse(investorSeen.orders[0].next_income_at) > 0);
+assert.deepEqual(await rpc(admin, 'admin_set_player_tier', { p_user: pl.id, p_tier: 'Gold' }), { id: pl.id, tier: 'Gold' });
+assert.equal((await rpc(pl, 'me')).tier, 'Gold');
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_id, au.before.tier, au.after.tier], ['player.tier', pl.id, 'Bronze', 'Gold']);
+await expectError(rpc(admin, 'admin_set_player_tier', { p_user: pl.id, p_tier: 'Mythic' }), 'invalid_request');
+await expectError(rpc(admin, 'admin_set_player_tier', { p_user: uuid(), p_tier: 'Gold' }), 'user_not_found');
+await expectError(rpc(admin2, 'admin_set_player_tier', { p_user: admin.id, p_tier: 'Gold' }), 'owner_only');
+await expectError(rpc(pl, 'admin_set_player_tier', { p_user: pl.id, p_tier: 'Diamond' }), 'forbidden');
+assert.deepEqual(await rpc(admin, 'admin_rename_player', { p_user: pl.id, p_name: '  Live   Player Two ' }), { id: pl.id, name: 'Live Player Two' });
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_id, au.before.name, au.after.name], ['player.rename', pl.id, 'Live Player', 'Live Player Two']);
+for (const bad of ['x', '12345', 'x'.repeat(61)]) {
+  await expectError(rpc(admin, 'admin_rename_player', { p_user: pl.id, p_name: bad }), 'invalid_name');
+}
+await expectError(rpc(admin2, 'admin_rename_player', { p_user: admin.id, p_name: 'The Boss' }), 'owner_only');
+await rpc(admin, 'admin_rename_player', { p_user: pl.id, p_name: 'Live Player' });
+await rpc(admin, 'admin_set_player_tier', { p_user: pl.id, p_tier: 'Bronze' });
+ok('admins see the owner in the list, who they may change, a player\'s plans, and set tiers and names (audited); players see a play hold');
+
+// Games: title and tag colour.
+const renamed = await rpc(admin, 'admin_update_game', { p_slug: 'bottle-flip', p_title: '  Bottle   Flip Pro ', p_tag_style: 'secondary' });
+assert.deepEqual([renamed.title, renamed.tag_style, renamed.active], ['Bottle Flip Pro', 'secondary', true]);
+assert.equal((await rpc(pl, 'games_catalog')).find((g) => g.slug === 'bottle-flip').title, 'Bottle Flip Pro');
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_id, au.before.title, au.after.title], ['game.update', 'bottle-flip', 'Bottle Flip', 'Bottle Flip Pro']);
+for (const bad of [{ p_title: 'B' }, { p_title: 'x'.repeat(41) }, { p_title: '' }, { p_tag_style: 'loud' }]) {
+  await expectError(rpc(admin, 'admin_update_game', { p_slug: 'bottle-flip', ...bad }), 'invalid_setting_value');
+}
+await rpc(admin, 'admin_update_game', { p_slug: 'bottle-flip', p_title: 'Bottle Flip', p_tag_style: 'tertiary' });
+assert.equal(await count(`pg_proc where proname = 'admin_update_game'`), 1, 'the old five-argument version is gone');
+ok('admins rename a game and pick its tag colour');
+
+// Setting a temporary password (step 1 in the database: allowed? then logged, never the password).
+assert.deepEqual(await rpc(admin, 'admin_begin_password_reset', { p_user: pl.id }), { ok: true });
+au = await lastAudit();
+assert.deepEqual([au.action, au.target_type, au.target_id, au.admin_id, au.before, au.after], ['player.password_reset', 'player', pl.id, admin.id, null, null]);
+await expectError(rpc(admin, 'admin_begin_password_reset', { p_user: admin.id }), 'cannot_change_self');
+await expectError(rpc(admin2, 'admin_begin_password_reset', { p_user: admin.id }), 'owner_only');
+await expectError(rpc(admin, 'admin_begin_password_reset', { p_user: uuid() }), 'user_not_found');
+await expectError(rpc(pl, 'admin_begin_password_reset', { p_user: wp.id }), 'forbidden');
+await expectError(as(db, ANON, `select public.admin_begin_password_reset($1)`, [pl.id]), 'permission denied');
+ok('a temporary password can be started only by an admin allowed to change that account, and is logged');
+
+// MoMo deposit accounts: any number of them, one in use at random per request.
+const savedAccounts = await setting('momo_deposit_accounts');
+const poolSay = (value) => rpc(admin, 'admin_update_setting', { p_key: 'momo_deposit_accounts', p_value: JSON.stringify(value) });
+const acct = (network, number, name = 'XGAME Ltd', enabled = true) => ({ network, number, name, enabled });
+for (const bad of [
+  [acct('mtn', '024000000')], // 9 digits
+  [acct('vodafone', '0200000001')],
+  [acct('mtn', '0240000001'), acct('telecel', '0240000001')], // the same number twice
+  [{ ...acct('mtn', '0240000001'), extra: 1 }],
+  [{ network: 'mtn', number: '0240000001', enabled: true }], // no name
+  [acct('mtn', '0240000001', 'x'.repeat(61))],
+  { mtn: acct('mtn', '0240000001') },
+  Array.from({ length: 31 }, (_, i) => acct('mtn', `02400${String(i).padStart(5, '0')}`)),
+]) {
+  await expectError(poolSay(bad), 'invalid_setting_value');
+}
+await poolSay([acct('mtn', '0240000011', 'XGAME MTN'), acct('telecel', '0200000012', 'XGAME Telecel'), acct('at', '0270000013', '', false)]);
+assert.equal((await rpc(ANON, 'get_public_settings')).momo_deposit_accounts, undefined, 'players never get the list');
+assert.equal((await rpc(ANON, 'get_public_settings')).momo_accounts, undefined, 'nor the old numbers');
+const poolPlayer = await fresh('Pool Payer');
+const seen = new Map();
+for (let i = 0; i < 24; i++) {
+  const d = await rpc(poolPlayer, 'create_deposit', { p_method: 'momo', p_amount: 20 + i, p_payer_phone: '0559000777' });
+  seen.set(d.pay_to, [d.method, d.pay_to_name]);
+  await rpc(poolPlayer, 'cancel_deposit', { p_deposit: d.id });
+}
+assert.deepEqual(Object.fromEntries(seen), { '0240000011': ['mtn', 'XGAME MTN'], '0200000012': ['telecel', 'XGAME Telecel'] },
+  'both accounts in use come up, never the one switched off');
+// Older app versions ask for a network: one of its accounts in use.
+const byNet = await rpc(poolPlayer, 'create_deposit', { p_method: 'telecel', p_amount: 40, p_payer_phone: '0559000777' });
+assert.deepEqual([byNet.method, byNet.pay_to], ['telecel', '0200000012']);
+await rpc(poolPlayer, 'cancel_deposit', { p_deposit: byNet.id });
+await expectError(rpc(poolPlayer, 'create_deposit', { p_method: 'at', p_amount: 40, p_payer_phone: '0559000777' }), 'method_unavailable');
+await expectError(rpc(poolPlayer, 'create_deposit', { p_method: 'vodafone', p_amount: 40, p_payer_phone: '0559000777' }), 'invalid_method');
+// A request keeps its account after the list changes.
+const kept = await rpc(poolPlayer, 'create_deposit', { p_method: 'momo', p_amount: 41, p_payer_phone: '0559000777' });
+await poolSay([acct('at', '0270000013', 'XGAME AT', false)]);
+assert.equal((await q(`select pay_to from public.deposits where id = $1`, [kept.id]))[0].pay_to, kept.pay_to);
+await rpc(poolPlayer, 'cancel_deposit', { p_deposit: kept.id });
+await expectError(rpc(poolPlayer, 'create_deposit', { p_method: 'momo', p_amount: 40, p_payer_phone: '0559000777' }), 'method_unavailable');
+await poolSay([]);
+await expectError(rpc(poolPlayer, 'create_deposit', { p_method: 'momo', p_amount: 40, p_payer_phone: '0559000777' }), 'method_unavailable');
+await put('momo_deposit_accounts', savedAccounts);
+ok('MoMo deposits go to one account in use at random, from a list players never see; the list is checked');
+
+// Who may call what
+const anonCan = (await q(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') order by 1`)).map((r) => r.proname);
+assert.deepEqual(anonCan, ['get_public_settings', 'is_admin']);
+const playerCan = (fn) => q(`select has_function_privilege('authenticated', p.oid, 'execute') as ok from pg_proc p
+   join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn]).then((r) => r.every((x) => x.ok));
+for (const fn of ['live_touch', 'live_touch_user', 'live_cleanup', 'acting_admin', 'audit_admin_change', 'session_revoked', 'crypto_open_due',
+  'require_player_any', 'game_open', 'momo_sender_trusted', 'setting_valid', 'owner_id', 'end_auth_sessions']) {
+  assert.equal(await playerCan(fn), false, fn);
+}
+for (const fn of ['admin_guard', 'player_guard', 'admin_system_status', 'admin_set_switch', 'admin_audit_log', 'admin_tasks', 'admin_save_task',
+  'admin_delete_task', 'admin_games_catalog', 'admin_update_game', 'admin_set_player_hold', 'admin_sign_out_user', 'admin_give_bonus',
+  'admin_clear_payout_account', 'admin_device_allows', 'admin_revoke_device_allow', 'admin_release_devices', 'admin_cancel_stale_deposits',
+  'admin_trust_sms_sender', 'admin_delete_promo', 'admin_save_promo', 'admin_live_bets', 'is_admin']) {
+  assert.equal(await playerCan(fn), true, fn);
+}
+assert.equal(await rpc(SERVICE, 'crypto_open_due', { p_user: pl.id }), true);
+const tablePriv = (await q(`select has_table_privilege('authenticated', 'public.admin_audit', 'select') a, has_table_privilege('authenticated', 'public.promo_attempts', 'select') p,
+  has_table_privilege('authenticated', 'public.live_topics', 'select') t, has_table_privilege('authenticated', 'public.live_topics', 'insert') i`))[0];
+assert.deepEqual(tablePriv, { a: false, p: false, t: true, i: false });
+for (const [key, value] of Object.entries(savedSettings)) await put(key, value);
+ok('the API roles reach only what they should: anon just get_public_settings and is_admin, players no helpers or signal writers');
+
+// ---------------------------------------------------------------------------
 console.log('\nRunning the migrations again');
 // Two accounts made on one phone (two browsers) before device signatures existed.
 const oldA = await signup({ name: 'Old Safari', phone: '+233245559001', ip: '41.70.0.1' });
@@ -1221,7 +2281,27 @@ await q(`update public.device_events set components = $2, sig = null, hw_sig = n
 await q(`update public.device_events set components = $2, sig = null, hw_sig = null, created_at = now() + interval '1 minute' where user_id = $1`, [oldB.id, JSON.stringify(iphone('chrome', oldPhone))]);
 const { readFileSync } = await import('node:fs');
 // Pasted again in order, as the SQL editor would run them.
-for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql', '20261108120000_crypto_auto.sql']) {
+// What the admin-control migration works out or fixes when it is pasted: the trusted SMS senders
+// (from matched SMS), the owner (the oldest admin) and support contacts the stricter check refuses.
+await q(`delete from public.app_settings where key in ('momo_senders', 'owner_id', 'momo_deposit_accounts')`);
+// Check-in amounts still at the original defaults become +1 each day.
+const rewardsBefore = await setting('check_in_rewards');
+await put('check_in_rewards', [1, 2, 3, 5, 8, 10, 20]);
+// The numbers as they were before the account list: public, one per network.
+await q(`update public.app_settings set is_public = true, value = $1 where key = 'momo_accounts'`, [JSON.stringify({
+  mtn: { number: '0240000000', name: 'XGAME' }, telecel: { number: '0200000000', name: 'XGAME', enabled: false }, at: { number: '', name: '' } })]);
+await q(`insert into public.momo_sms (sender, body, status) values ('MyBankAlerts', 'paid 1', 'matched'), ('+233200000000', 'paid 2', 'matched')`);
+await put('support_contacts', { whatsapp: '024-000-0000', telegram: 'ab', live_chat_url: 'http://chat.example', email: 'x@y.z' });
+// SMS kept before senders were checked: a spoof from a phone number and one forwarded without its
+// sender, both still waiting for a deposit, and a matched one from 'unknown' (never trusted).
+await q(`insert into public.momo_sms (sender, body, status, amount) values ('+233555000111', 'spoof 1', 'unmatched', 200),
+  ('unknown', 'no sender 1', 'unmatched', 50), ('unknown', 'paid 3', 'matched', null)`);
+// A scheduler address saved before https was required.
+await put('crypto_cron', { url: 'http://xgame.example.com', secret: 'b'.repeat(40) });
+// A database this migration was never pasted into has no audit triggers yet.
+await db.exec(`drop trigger audit_change on public.app_settings; drop trigger audit_change_update on public.app_settings;`);
+for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql', '20261108120000_crypto_auto.sql',
+  '20261205120000_admin_control.sql']) {
   await db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 }
 assert.equal((await rpc(oldA, 'me')).session_verified, true);
@@ -1229,11 +2309,58 @@ assert.equal((await rpc(oldB, 'me')).session_verified, false);
 lv2 = await verify(oldB, { did: oldB.did, fp: oldB.fp, hw: oldB.hw, ip: '41.70.0.2', components: iphone('chrome', oldPhone), session: oldB.session });
 assert.equal(lv2.reason, 'device_taken');
 ok('the payments migration runs twice safely, and links devices used by two older accounts to the first one');
-assert.deepEqual((await rpc(admin, 'admin_settings')).find((s) => s.key === 'game_limits').value, gameLimits);
+assert.deepEqual((await rpc(admin, 'admin_settings')).find((s) => s.key === 'game_limits').value, JSON.parse(withOdds({})));
 assert.deepEqual([Number((await rpc(odds, 'rb_state')).rate), (await rpc(admin, 'admin_plans')).length], [1.9, 2]);
 assert.equal((await rpc(admin, 'players_now', {})).real, true);
 assert.deepEqual([(await rpc(usdtPlayer, 'withdraw_state')).crypto.payout_hour, Number((await rpc(admin, 'admin_crypto_overview')).networks.TRC20.unswept)], [0, 0]);
 ok('so do the later ones: game settings, plans, the crowd and USDT all survive');
+assert.deepEqual(await setting('momo_deposit_accounts'), [
+  { network: 'mtn', number: '0240000000', name: 'XGAME', enabled: true },
+  { network: 'telecel', number: '0200000000', name: 'XGAME', enabled: false },
+], 'the account list starts with the numbers already set');
+assert.equal((await q(`select is_public from public.app_settings where key = 'momo_accounts'`))[0].is_public, false);
+assert.deepEqual(await setting('check_in_rewards'), [1, 2, 3, 4, 5, 6, 7], 'default check-in amounts become +1 each day');
+// Amounts an admin set are kept when it is pasted again.
+await put('check_in_rewards', [2, 4, 6]);
+await db.exec(readFileSync(new URL('../migrations/20261205120000_admin_control.sql', import.meta.url), 'utf8'));
+assert.deepEqual(await setting('check_in_rewards'), [2, 4, 6]);
+await put('check_in_rewards', rewardsBefore);
+assert.equal((await rpc(ANON, 'get_public_settings')).momo_accounts, undefined);
+const sendersAgain = await setting('momo_senders');
+assert.ok(['MyBankAlerts', 'MobileMoney', 'T-CASH'].every((x) => sendersAgain.includes(x)) && !sendersAgain.includes('+233200000000'));
+assert.ok(['unknown', 'MTN', 'AT'].every((x) => !sendersAgain.includes(x)), 'no plain network ids, never unknown');
+assert.deepEqual(await setting('support_contacts'), { whatsapp: '0240000000', telegram: 'https://t.me/ab', live_chat_url: 'https://chat.example' });
+const pasteAudit = async (key) => (await q(`select * from public.admin_audit where target_id = $1 order by id desc limit 1`, [key]))[0];
+const contactsAudit = await pasteAudit('support_contacts');
+assert.deepEqual([contactsAudit.actor, contactsAudit.before.live_chat_url, contactsAudit.after.live_chat_url],
+  ['sql', 'http://chat.example', 'https://chat.example'], 'the rewrite is in the audit log');
+assert.equal((await setting('crypto_cron')).url, 'https://xgame.example.com');
+const cronPasteAudit = await pasteAudit('crypto_cron');
+assert.deepEqual([cronPasteAudit.actor, cronPasteAudit.before.url, cronPasteAudit.after.url, cronPasteAudit.after.secret],
+  ['sql', 'http://xgame.example.com', 'https://xgame.example.com', '••••']);
+assert.deepEqual(await q(`select sender, status, note from public.momo_sms where body in ('spoof 1', 'no sender 1') order by body`),
+  [{ sender: 'unknown', status: 'ignored', note: 'untrusted_sender' }, { sender: '+233555000111', status: 'ignored', note: 'untrusted_sender' }]);
+assert.equal(await setting('owner_id'), admin.id);
+assert.deepEqual((await q(`select key from public.app_settings where key = any($1) order by key`, [['admin_security', 'announcement', 'faq',
+  'maintenance', 'momo_senders', 'owner_id', 'signup_status', 'withdraw_rules']])).length, 8);
+assert.equal(await legacyOpen(), 0);
+assert.deepEqual((await q(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') order by 1`)).map((r) => r.proname), ['get_public_settings', 'is_admin']);
+assert.equal(await count(`pg_proc where proname = 'admin_save_promo'`), 1);
+assert.equal(await count(`pg_trigger where tgname = 'live_change' and tgrelid = 'public.app_settings'::regclass`), 1);
+assert.deepEqual((await q(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' order by 1`)).map((r) => r.tablename),
+  ['live_topics', 'live_user_signals', 'wallets']);
+await put('withdraw_rules', { ...wrDefault, paused: true });
+await expectError(rpc(pl, 'request_withdrawal', { p_amount: 100 }), 'withdrawals_paused');
+await put('withdraw_rules', wrDefault);
+assert.ok('rules' in (await rpc(pl, 'withdraw_state')) && (await rpc(pl, 'games_catalog')).every((g) => 'active' in g));
+assert.deepEqual(await rpc(pl, 'redeem_promo', { p_code: 'NOPE2' }), { ok: false, error: 'invalid_code' });
+await expectError(rpc(signedIn(admin, 13 * 3600), 'admin_system_status'), 'admin_reauth_required');
+const auditBefore = await audits();
+await rpc(admin, 'admin_set_switch', { p_switch: 'signups', p_on: false });
+await rpc(admin, 'admin_set_switch', { p_switch: 'signups', p_on: true });
+assert.equal(await audits(), auditBefore + 2, 'switching changes are logged once each');
+ok('and so does the admin-control one: rules, signals, audit, holds and grants survive, trusted senders are rebuilt, bad support contacts fixed');
 
 // Ledger still matches every balance
 const [{ bad: bad2 }] = await q(`

@@ -28,14 +28,24 @@ const MESSAGES: Record<string, string> = {
   not_configured: 'Automatic USDT is not set up on the server yet.',
   keys_changed: 'The deposit wallet changed on the server. Every automatic job is stopped until it is fixed.',
   deposit_required: 'Make your first deposit before withdrawing.',
-  too_many_pending: 'You already have 3 withdrawals waiting to be processed.',
+  too_many_pending: 'You already have the most withdrawals allowed waiting to be processed. Wait for one to be paid first.',
+  withdrawals_paused: 'Withdrawals are paused for now. Please try again later.',
+  withdrawals_held: 'Withdrawals are on hold for your account. Please contact support.',
+  withdraw_method_paused: 'Withdrawals to this payout method are paused for now. Try again later or change your payout account.',
+  account_too_new: 'Your account is too new to withdraw yet. Please try again a little later.',
+  withdraw_cooldown: 'You withdrew a short while ago. Please wait a little before the next one.',
+  daily_withdraw_count: "You've made the most withdrawals allowed today. Try again tomorrow.",
+  daily_withdraw_amount: 'That would go over the daily withdrawal limit. Try a smaller amount or come back tomorrow.',
   withdrawal_not_pending: 'This withdrawal is already being processed.',
   invalid_payer_name: 'Enter the name on the mobile money account (2 to 60 letters).',
   payout_account_missing: 'Add the account you want your withdrawals sent to first.',
   withdrawals_closed: 'Withdrawals are closed right now. Please come back during withdrawal hours.',
   bonus_locked: 'Part of your balance is bonus money that has to be played before it can be withdrawn.',
-  withdrawal_pending: 'You can change your payout account once your waiting withdrawal is processed.',
+  withdrawal_pending: 'A withdrawal is still waiting. The payout account can be changed once it is processed.',
+  payout_recently_changed:
+    'Your payout account was changed recently. For your safety, withdrawals to it open a little later.',
   sms_not_open: 'That SMS has already been used.',
+  untrusted_sender: "This SMS is from a sender you don't trust. Trust the sender first, or match it to a deposit by hand.",
   invalid_status: 'Choose a valid status.',
   invalid_role: 'Choose a valid role.',
   cannot_change_self: "You can't suspend or demote your own account.",
@@ -64,7 +74,20 @@ const MESSAGES: Record<string, string> = {
   plan_limit_reached: 'You have bought this plan as many times as it allows.',
   plan_in_use: 'Players have bought this plan, so it can only be hidden, not deleted.',
   invalid_plan_name: 'Give the plan a name of 2 to 40 characters.',
+  game_paused: 'This game is paused for now. Please try again later.',
+  play_held: 'Playing is on hold for your account. Please contact support.',
+  game_not_found: 'That game no longer exists.',
+  maintenance: 'XGAME is down for maintenance. Please try again in a little while.',
+  signups_paused: 'New sign-ups are paused for now. Please try again later.',
   forbidden: 'Admins only.',
+  owner_only: 'Only the owner can change another admin.',
+  invalid_switch: 'Unknown switch.',
+  admin_reauth_required: 'For your safety, log in again to keep using Admin.',
+  cannot_change_own_role: "You can't change your own role.",
+  last_admin: 'At least one admin must remain.',
+  cannot_sign_out_self: 'To sign yourself out, use Log out.',
+  invalid_task: 'Check the task: title, reward, goal and type.',
+  too_many_attempts: 'Too many attempts. Please wait a few minutes and try again.',
   not_pending: 'Already processed.',
   device_not_verified: 'Still checking this device. Try again in a moment.',
   device_taken: 'This device is already linked to another XGAME account. Only one account is allowed per device.',
@@ -78,6 +101,7 @@ const MESSAGES: Record<string, string> = {
   profile_missing: 'No XGAME account was found for this login. Please sign up.',
   not_authenticated: 'Please log in again.',
   session_missing: 'Please log in again.',
+  session_revoked: 'You were logged out of this device. Please log in again.',
   signed_out: 'You have been logged out.',
   phone_taken: 'An account with this phone number already exists. Log in instead.',
   weak_password: 'Use a stronger password with at least 8 characters.',
@@ -88,15 +112,20 @@ const MESSAGES: Record<string, string> = {
   invalid_credentials: 'Wrong phone number or password.',
   server_not_configured: 'Accounts are not set up on the server yet (SUPABASE_SECRET_KEY is missing).',
   database_not_ready:
-    "The database isn't set up yet. Run supabase/migrations/20261031120000_apex_backend.sql in the Supabase SQL Editor, then try again.",
+    'The database needs an update. Run the newest files in supabase/migrations in the Supabase SQL Editor, then try again.',
   server_error: 'Something went wrong. Please try again.',
   network_error: 'Network problem. Check your connection and try again.',
   device_check_failed: "We couldn't check this device. Please try again.",
 };
 
+/** The message for a code. Own keys only, so codes like '__proto__' or 'constructor' get the generic one. */
+function messageOf(code: string): string {
+  return Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : MESSAGES.server_error;
+}
+
 export class ApiError extends Error {
   constructor(public code: string) {
-    super(MESSAGES[code] ?? MESSAGES.server_error);
+    super(messageOf(code));
     this.name = 'ApiError';
   }
 }
@@ -107,7 +136,7 @@ export function errorCode(error: unknown): string {
 }
 
 export function friendlyMessage(codeOrError: unknown): string {
-  if (typeof codeOrError === 'string') return MESSAGES[codeOrError] ?? MESSAGES.server_error;
+  if (typeof codeOrError === 'string') return messageOf(codeOrError);
   if (codeOrError instanceof ApiError) return codeOrError.message;
   return MESSAGES.server_error;
 }

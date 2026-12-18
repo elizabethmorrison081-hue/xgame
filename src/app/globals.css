@@ -104,3 +104,30 @@
     opacity: 1;
   }
 }
+
+/* Christmas snowfall (src/components/festive/snowfall.tsx): drifts down and fades out. */
+@keyframes xg-snow {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(14px, 18rem, 0);
+    opacity: 0;
+  }
+}
+
+.xg-flake {
+  animation-name: xg-snow;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xg-flake {
+    display: none;
+  }
+}

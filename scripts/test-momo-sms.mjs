@@ -74,4 +74,18 @@ check(
 
 check('a message without money', 'MTN', 'Your MTN data bundle expires tomorrow.', { incoming: false, amount: null });
 
+check(
+  'airtime received is not money (it could otherwise pass for a payment)',
+  'MTN',
+  'You have received GHS 50.00 airtime from 233244123456. Your new airtime balance is GHS 52.10.',
+  { incoming: false, amount: 50, transactionId: null },
+);
+
+check(
+  'a data bundle received is not money either',
+  'AT',
+  'You have received a 5GB Data bundle worth GHS 20.00 from 0271234567.',
+  { incoming: false },
+);
+
 console.log(`\nAll ${passed} SMS checks passed.`);

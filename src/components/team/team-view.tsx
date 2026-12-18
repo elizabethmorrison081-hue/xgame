@@ -5,6 +5,7 @@ import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { rpc } from '@/lib/api';
 import { friendlyMessage } from '@/lib/errors';
+import { useLive } from '@/lib/live';
 import { num, parseTime, timeAgo } from '@/lib/money';
 import { countryName } from '@/lib/phone';
 import { useRemote } from '@/lib/use-remote';
@@ -52,6 +53,8 @@ const fetchTeam = () => rpc<TeamState>('team_state');
 export function TeamView() {
   const { profile, setBalance, money } = useApp();
   const { data: team, error: loadError, reload: load } = useRemote(fetchTeam, Boolean(profile));
+  // The referral target and bonus are settings; 'me' covers the player's own account.
+  useLive(['settings', 'me'], load);
   const [claiming, setClaiming] = useState(false);
   const [notice, setNotice] = useState('');
 

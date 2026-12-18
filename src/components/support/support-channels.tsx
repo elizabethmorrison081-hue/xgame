@@ -6,11 +6,23 @@ import type { IconName } from '@/components/icon-names';
 
 type Channel = { label: string; detail: string; icon: IconName; bubble: string; href: string | null };
 
-/** Support channels; each one links out once its contact is set in app_settings.support_contacts. */
+/** A Telegram link from "@name", "name" or a t.me address (invite links may have '+' and '-'); null for anything else. */
+function telegramLink(value: string): string | null {
+  const v = value.trim();
+  const path = v.match(/^(?:https?:\/\/)?(?:www\.)?t\.me\/([A-Za-z0-9_/+-]{1,100})$/);
+  if (path) return `https://t.me/${path[1]}`;
+  const name = v.replace(/^@/, '');
+  return /^[A-Za-z0-9_]{2,64}$/.test(name) ? `https://t.me/${name}` : null;
+}
+
+/**
+ * Support channels; each one links out once its contact is set in app_settings.support_contacts
+ * (live: an admin's change shows straight away).
+ */
 export function SupportChannels() {
   const { supportContacts } = useSettings();
   const whatsapp = supportContacts.whatsapp.replace(/\D/g, '');
-  const telegram = supportContacts.telegram.replace(/^@/, '').trim();
+  const telegram = telegramLink(supportContacts.telegram);
   const liveChat = /^https:\/\//.test(supportContacts.liveChatUrl) ? supportContacts.liveChatUrl : '';
 
   const channels: Channel[] = [
@@ -27,7 +39,7 @@ export function SupportChannels() {
       detail: 'Community + help',
       icon: 'send',
       bubble: 'bg-surface-container-highest text-on-surface',
-      href: telegram ? `https://t.me/${encodeURIComponent(telegram)}` : null,
+      href: telegram,
     },
   ];
 

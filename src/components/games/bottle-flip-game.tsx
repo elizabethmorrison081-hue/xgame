@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useApp } from '@/components/app/app-provider';
 import { MarkShapes } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
 import { postJson, rpc } from '@/lib/api';
-import { friendlyMessage } from '@/lib/errors';
+import { errorCode, friendlyMessage } from '@/lib/errors';
+import { useLive } from '@/lib/live';
 import { num } from '@/lib/money';
 import { playSound, useMusic, usePreloadSounds, type Playing } from '@/lib/sound';
 import {
@@ -31,13 +32,20 @@ import {
   type Launch,
 } from './bottle-physics';
 import { BOTTLE_FLIP, BOTTLE_FLIP_MUSIC, BOTTLE_FLIP_PRELOAD } from './game-sounds';
+import { PausedNotice } from './paused-notice';
 import { StakeInput } from './stake-input';
+import { useGamePause } from './use-games-catalog';
 
 const STILL: Body = { x: REST.x, y: REST.y, angle: 0, vx: 0, vy: 0, va: 0 };
 const showRate = (rate: number) => String(Number(rate.toFixed(2)));
+/** After this long without the server's answer the round ends here and the answer is shown when it comes. */
+const LATE_MS = 20_000;
+/** Waiting longer than this for the answer shows "Checking the landing…". */
+const CHECKING_MS = 1_200;
+const wait = (ms: number) => new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), ms));
 
 type Phase = 'idle' | 'dragging' | 'flying' | 'settling' | 'toppling' | 'sliding' | 'falling' | 'result';
-type Outcome = { won: boolean; title: string; detail: string; amount: number };
+type Outcome = { won: boolean; title: string; detail: string; amount: number; neutral?: boolean };
 type Stats = { played: number; won: number; streak: number; best: number };
 type FlipResult = {
   won: boolean;
@@ -51,8 +59,9 @@ type FlipResult = {
 };
 
 export function BottleFlipGame() {
-  const { profile, balance, setBalance, settings, money } = useApp();
+  const { profile, balance, setBalance, refresh, settings, money } = useApp();
   const limits = settings.gameLimits.bottle_flip;
+  const { paused, reason, holdReason, recheck } = useGamePause('bottle-flip');
   const [picked, setStake] = useState<number | null>(null);
   // Until the player sets one: a round amount in their currency, about 5 cedis.
   const stake = picked ?? Math.min(limits.max, Math.max(limits.min, money.toGhs(money.nice(5))));
@@ -60,6 +69,10 @@ export function BottleFlipGame() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState('');
+  // The server's answer is taking a while: say so rather than leave the bottle looking decided.
+  const [checking, setChecking] = useState(false);
+  // The result of a flip whose answer came after its round had ended.
+  const [lateNote, setLateNote] = useState('');
   const [stats, setStats] = useState<Stats>({ played: 0, won: 0, streak: 0, best: 0 });
   // The odds from the server when this page opened, else the settings: the chance an upright
   // landing stays standing, what a win pays, and how clean a landing must be (the server
@@ -92,21 +105,28 @@ export function BottleFlipGame() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!profile) return;
-    rpc<{ stats: Stats; stay_chance?: number; rate?: number; difficulty?: string }>('bottle_flip_state')
-      .then((state) => {
-        setStats(state.stats);
-        if (state.stay_chance !== undefined) {
-          setServer({
-            stay: num(state.stay_chance),
-            rate: num(state.rate, 2),
-            difficulty: isDifficulty(state.difficulty) ? state.difficulty : 'normal',
-          });
-        }
-      })
-      .catch(() => {});
-  }, [profile]);
+  // The stats and the odds; only the odds again when an admin changes the settings, so a flip in
+  // the air keeps its own result.
+  const loadState = useCallback(
+    (withStats: boolean) => {
+      if (!profile) return;
+      rpc<{ stats: Stats; stay_chance?: number; rate?: number; difficulty?: string }>('bottle_flip_state')
+        .then((state) => {
+          if (withStats) setStats(state.stats);
+          if (state.stay_chance !== undefined) {
+            setServer({
+              stay: num(state.stay_chance),
+              rate: num(state.rate, 2),
+              difficulty: isDifficulty(state.difficulty) ? state.difficulty : 'normal',
+            });
+          }
+        })
+        .catch(() => {});
+    },
+    [profile],
+  );
+  useEffect(() => loadState(true), [loadState]);
+  useLive('settings', () => loadState(false));
 
   /** Pointer position in scene units. */
   function toScene(e: ReactPointerEvent) {
@@ -132,16 +152,30 @@ export function BottleFlipGame() {
     const pending = verdict.current;
     verdict.current = null;
     let result: FlipResult;
+    const slow = setTimeout(() => setChecking(true), CHECKING_MS);
     try {
       if (!pending) throw new Error('no flip');
-      result = await pending;
+      const first = await Promise.race([pending, wait(LATE_MS)]);
+      if (first === 'late') {
+        clearTimeout(slow);
+        setChecking(false);
+        lateResult(pending);
+        return;
+      }
+      result = first;
     } catch (err) {
+      clearTimeout(slow);
+      setChecking(false);
       setOutcome(null);
       setError(`Flip not counted: ${friendlyMessage(err)}`);
       setPhase('result');
       resetSoon();
+      // Paused or put on hold while this page was open: show it straight away.
+      if (errorCode(err) === 'game_paused' || errorCode(err) === 'play_held') recheck();
       return;
     }
+    clearTimeout(slow);
+    setChecking(false);
     const won = result.won;
     const amount = won ? num(result.payout) - num(result.stake) : num(result.stake);
     if (won) fanfare.current.sound = playSound(BOTTLE_FLIP.victory);
@@ -155,6 +189,42 @@ export function BottleFlipGame() {
     });
     setPhase('result');
     resetSoon();
+  }
+
+  /**
+   * The server hasn't answered in LATE_MS (a very slow connection): end the round without a
+   * result, and say how the flip went once the answer arrives. The flip itself is settled on the
+   * server as usual; nothing here changes its outcome.
+   */
+  function lateResult(pending: Promise<FlipResult>) {
+    setOutcome({
+      won: false,
+      neutral: true,
+      title: 'Still checking this flip',
+      detail: 'Your connection is slow. Your balance updates as soon as the result is in.',
+      amount: 0,
+    });
+    setPhase('result');
+    resetSoon();
+    pending.then(
+      (result) => {
+        const won = result.won;
+        const amount = won ? num(result.payout) - num(result.stake) : num(result.stake);
+        if (won) fanfare.current.sound = playSound(BOTTLE_FLIP.victory);
+        setLateNote(
+          won
+            ? `Your last flip stayed standing: you won +${money.format(amount)}.`
+            : `Your last flip didn't stay up: you lost ${money.format(amount)}.`,
+        );
+        // Fresh figures rather than this answer's, in case a newer flip has settled since.
+        void refresh();
+        loadState(true);
+      },
+      (err) => {
+        setLateNote(`Your last flip wasn't counted: ${friendlyMessage(err)}`);
+        void refresh();
+      },
+    );
   }
 
   /** Runs `frame(elapsed, dt)` every animation frame until it returns false. */
@@ -239,28 +309,50 @@ export function BottleFlipGame() {
    */
   function settleUpright(from: Body, wobble: number, dir: number) {
     setPhase('settling');
-    // null until the server answers; a failed request is reported by finish().
-    let tipped: boolean | null = null;
-    verdict.current?.then(
+    // The server's answer: whether it stays up ('error' is reported by finish()). Until it comes
+    // the bottle keeps teetering, so it never looks settled one way and then goes the other.
+    const pending = verdict.current;
+    let answer: 'stays' | 'falls' | 'error' | null = pending ? null : 'error';
+    pending?.then(
       (result) => {
-        tipped = Boolean(result.tipped);
+        answer = result.won ? 'stays' : 'falls';
       },
       () => {
-        tipped = false;
+        answer = 'error';
       },
     );
     const side: 1 | -1 = wobble >= 0 ? 1 : -1;
+    let checkingShown = false;
     animate((elapsed) => {
       const t = elapsed / 1000;
       // The wobble dies down; while the answer is on its way the bottle keeps teetering a little.
-      const swing = Math.max(Math.abs(wobble) * Math.exp(-5.5 * t), tipped === null ? 2 : 0);
+      const swing = Math.max(Math.abs(wobble) * Math.exp(-5.5 * t), answer === null ? 2 : 0);
       const b = restOn({ ...from, angle: side * swing * Math.cos(17 * t), vx: 0, vy: 0, va: 0 }, WORLD.surfaceY);
       setBody(b);
-      if (tipped === true && elapsed >= 350) {
+      if (answer === null) {
+        if (!checkingShown && elapsed >= CHECKING_MS) {
+          checkingShown = true;
+          setChecking(true);
+        }
+        if (elapsed < LATE_MS || !pending) return true;
+        // No answer at all: stand it still and report the result when it arrives.
+        verdict.current = null;
+        setChecking(false);
+        setBody(restOn({ ...from, angle: 0 }, WORLD.surfaceY));
+        lateResult(pending);
+        return false;
+      }
+      if (checkingShown) {
+        checkingShown = false;
+        setChecking(false);
+      }
+      // Didn't stay up (the house edge, or the server's replay of the flick disagreed): it goes over.
+      if (answer === 'falls') {
+        if (elapsed < 350) return true;
         tipOver(b, side, dir);
         return false;
       }
-      if (elapsed < 900 || (tipped === null && elapsed < 15000)) return true;
+      if (elapsed < 900) return true;
       setBody(restOn({ ...from, angle: 0 }, WORLD.surfaceY));
       void finish(true, 'It landed upright!', '');
       return false;
@@ -313,7 +405,7 @@ export function BottleFlipGame() {
   }
 
   function onPointerDown(e: ReactPointerEvent<SVGSVGElement>) {
-    if (phase !== 'idle' && phase !== 'result') return;
+    if ((phase !== 'idle' && phase !== 'result') || paused) return;
     if (phase === 'result') {
       // Next flip straight away: cancel the pending reset and stand the bottle back up.
       later.current.splice(0).forEach(clearTimeout);
@@ -324,6 +416,7 @@ export function BottleFlipGame() {
       return;
     }
     setError('');
+    setLateNote('');
     setOutcome(null);
     fanfare.current.sound?.stop(0.3);
     fanfare.current.sound = null;
@@ -407,12 +500,14 @@ export function BottleFlipGame() {
         </div>
       </div>
 
+      {reason && <PausedNotice game="Bottle Flip" reason={reason} holdReason={holdReason} />}
+
       {/* Scene */}
       <section className="relative rounded-2xl overflow-hidden shadow-xl">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${WORLD.width} ${WORLD.height}`}
-          className="block w-full h-auto touch-none select-none cursor-grab active:cursor-grabbing"
+          className={`block w-full h-auto touch-none select-none ${paused ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -442,8 +537,20 @@ export function BottleFlipGame() {
             <Bottle />
           </g>
 
+          {phase === 'idle' && paused && (
+            <text x={180} y={200} textAnchor="middle" fill="#ffc15e" fontSize={15} fontWeight={700} style={{ fontFamily: 'var(--font-jakarta)' }}>
+              {reason === 'held' ? 'Playing is on hold' : 'Paused for now'}
+            </text>
+          )}
+
+          {checking && (
+            <text x={180} y={150} textAnchor="middle" fill="#fff" fontSize={14} fontWeight={700} opacity={0.85} className="animate-pulse" style={{ fontFamily: 'var(--font-jakarta)' }}>
+              Checking the landing…
+            </text>
+          )}
+
           {/* Swipe hint */}
-          {phase === 'idle' && (
+          {phase === 'idle' && !paused && (
             <g className="animate-pulse" pointerEvents="none">
               <path d="M180 250 L180 200 M168 212 L180 198 L192 212" stroke="#fff" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.9} />
               <text x={180} y={180} textAnchor="middle" fill="#fff" fontSize={15} fontWeight={700} style={{ fontFamily: 'var(--font-jakarta)' }}>
@@ -462,7 +569,7 @@ export function BottleFlipGame() {
             >
               <div className="font-label-lg text-[16px] font-extrabold">{outcome.title}</div>
               <div className={`font-body-sm text-body-sm ${outcome.won ? '' : 'text-on-surface-variant'}`}>
-                {outcome.won ? outcome.detail : `You lost ${money.format(outcome.amount)}. ${outcome.detail}`}
+                {outcome.won || outcome.neutral ? outcome.detail : `You lost ${money.format(outcome.amount)}. ${outcome.detail}`}
               </div>
             </div>
           )}
@@ -472,7 +579,7 @@ export function BottleFlipGame() {
       {/* Stake */}
       <section className="rounded-2xl bg-surface-container p-space-md flex flex-col gap-space-sm shadow-lg">
         <div className="flex items-center gap-space-md">
-          <StakeInput value={stake} onChange={setStake} quick={[2, 5, 10, 20]} min={limits.min} max={limits.max} disabled={busy} />
+          <StakeInput value={stake} onChange={setStake} quick={[5, 10, 20, 50]} min={limits.min} max={limits.max} disabled={busy} />
           <div className="flex-1 flex flex-col gap-1">
             <Row label="Stake" value={money.format(stake)} />
             <Row label="Standing pays" value={`${showRate(payout)}x`} tone="text-primary" />
@@ -481,6 +588,11 @@ export function BottleFlipGame() {
           </div>
         </div>
         {error && <p className="font-body-sm text-body-sm text-error text-center">{error}</p>}
+        {lateNote && (
+          <p role="status" className="font-body-sm text-body-sm text-on-surface text-center">
+            {lateNote}
+          </p>
+        )}
       </section>
 
       {/* How to play */}
@@ -500,9 +612,6 @@ export function BottleFlipGame() {
           </li>
           <li>An upright landing can still wobble and tip over: about {Math.round(stayChance * 100)} in 100 stay standing.</li>
         </ol>
-        <p className="font-body-sm text-body-sm text-on-surface-variant/70 pt-1">
-          A steady, medium flick gives one clean turn. Every flip is replayed on our server from your swipe to settle it.
-        </p>
       </section>
     </div>
   );
