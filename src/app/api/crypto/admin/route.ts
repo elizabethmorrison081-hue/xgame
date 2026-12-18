@@ -48,7 +48,7 @@ function cronSecretStatus(): boolean | 'too_short' {
 /** Admin > Crypto wallets: the database figures, the server's setup and the payout wallets' balances. */
 export async function GET(request: NextRequest) {
   if (crossSite(request)) return json({ ok: false, reason: 'forbidden' }, 403);
-  const { supabase, refused } = await adminClient();
+  const { supabase, refused } = await adminClient(true);
   if (refused) return refused;
   const { data: overview, error } = await supabase.rpc('admin_crypto_overview');
   if (error) return json({ ok: false, reason: dbErrorCode(error) ?? 'server_error' }, 500);

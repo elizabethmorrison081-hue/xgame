@@ -185,9 +185,11 @@ is written to the activity log.
   set; only the owner can hand ownership on.
 - **Admin levels** (`profiles.admin_level`). The **owner** can do everything. A **main admin** can
   do everything except make, change or remove admins. A **support admin** can do everything except
-  money: they see Withdrawals, Deposits, Payment SMS, Crypto wallets and the money settings, but
-  can't approve, decline, match or change them, pause withdrawals or deposits, or add to, take from
-  or clear a player's wallet or payout account (the database refuses with `support_admin_no_money`).
+  money: they have no Withdrawals, Deposits, Payment SMS, Crypto wallets, Withdrawal rules or
+  Deposit settings (not in the menu, not on the dashboard, and refused by address), no withdrawal
+  or deposit switches, and no way to add to, take from or clear a player's wallet or payout
+  account. They still see the dashboard's totals. The database refuses them with
+  `support_admin_no_money`.
   Only the owner sets levels, in Admin > Players > Admin access (Player / Support admin / Main
   admin); nobody changes their own. Admins from before the levels are main admins.
 - **Where Admin lives.** Not at `/admin` (that shows "not found"): the dashboard is at a secret

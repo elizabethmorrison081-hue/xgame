@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useApp, useSettings } from '@/components/app/app-provider';
 import { BrandMark, Wordmark } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
-import { GROUPS, groupOf, HOME, SECTIONS, type Overview, type Section, type SectionInfo } from './admin-sections';
+import { GROUPS, groupOf, HOME, SECTIONS, sectionAllowed, type Overview, type Section, type SectionInfo } from './admin-sections';
 import { ConfirmProvider, CountBadge, keepFocusInside, LivePill, Loading, useAdminHref } from './admin-ui';
 
 /** A page of the admin: the dashboard ('home') or a section. */
@@ -214,6 +214,10 @@ function Sidebar({
 }) {
   const { profile, signOut } = useApp();
   const adminHref = useAdminHref();
+  // Support admins: no money items (the Money group goes altogether). Until the profile has
+  // loaded, money items are left out too, so they never flash up for a support admin.
+  const level = profile ? profile.admin_level : 'support';
+  const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter((id) => sectionAllowed(id, level)) })).filter((g) => g.items.length > 0);
   return (
     <>
       <div className="h-16 shrink-0 flex items-center gap-2 pl-space-lg pr-space-sm">
@@ -238,7 +242,7 @@ function Sidebar({
       </div>
 
       <nav aria-label="Admin sections" className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-space-sm py-space-sm flex flex-col gap-space-md">
-        {GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.title} className="flex flex-col gap-0.5">
             <p className="px-3 pb-1 font-label-sm text-label-sm text-on-surface-variant/70 uppercase tracking-wider">{group.title}</p>
             <ul className="flex flex-col gap-0.5">

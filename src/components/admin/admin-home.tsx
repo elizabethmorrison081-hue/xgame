@@ -35,6 +35,8 @@ export function AdminHome({
   onOpen: (section: Section) => void;
   onOpenPlayer: (id: string) => void;
 }) {
+  // Support admins: no money queue and no way into the money screens; the totals stay.
+  const locked = useMoneyLocked();
   if (!o) {
     return (
       <div className="flex flex-col gap-space-md">
@@ -85,7 +87,8 @@ export function AdminHome({
 
   return (
     <div className="flex flex-col gap-space-md">
-      {/* 1. What needs doing */}
+      {/* 1. What needs doing (all of it is money) */}
+      {!locked && (
       <Card>
         <h2 className="font-label-lg text-label-lg text-on-surface font-bold">Waiting for you</h2>
         {todo.length === 0 ? (
@@ -115,6 +118,7 @@ export function AdminHome({
           </p>
         )}
       </Card>
+      )}
 
       {/* 2. The switches for the whole app */}
       <SystemStatusCard />
@@ -128,9 +132,15 @@ export function AdminHome({
             value={formatMoney(num(o.deposited_today))}
             unit="GHS"
             note={`${plural(num(o.deposits_today), 'deposit', 'deposits')}, ${formatWhole(num(o.auto_confirmed_today))} by SMS`}
-            onClick={() => onOpen('deposits')}
+            onClick={locked ? undefined : () => onOpen('deposits')}
           />
-          <Stat label="Money out" value={formatMoney(num(o.withdrawn_today))} unit="GHS" note="Withdrawals paid" onClick={() => onOpen('withdrawals')} />
+          <Stat
+            label="Money out"
+            value={formatMoney(num(o.withdrawn_today))}
+            unit="GHS"
+            note="Withdrawals paid"
+            onClick={locked ? undefined : () => onOpen('withdrawals')}
+          />
           <Stat
             label="Games kept"
             value={formatMoney(gamesKept)}
@@ -285,6 +295,8 @@ function dayAndTime(at: number) {
   return new Date(at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
+const MONEY_SWITCHES: ReadonlySet<string> = new Set(['withdrawals', 'deposits_momo', 'deposits_crypto']);
+
 type SwitchRow = {
   id: string;
   icon: IconName;
@@ -309,9 +321,8 @@ function SystemStatusCard() {
   const status = useLoad<unknown>('admin_system_status', undefined, true, { live: STATUS_TOPICS, pollMs: STATS_POLL_MS });
   const action = useAction(status.reload);
   const adminHref = useAdminHref();
-  // Support admins can't pause or open withdrawals or deposits.
+  // Support admins have no money switches (withdrawals and deposits).
   const locked = useMoneyLocked();
-  const MONEY_SWITCHES = ['withdrawals', 'deposits_momo', 'deposits_crypto'];
   const confirm = useConfirm();
   // A switch the admin just flipped shows its new state until the next load arrives.
   const [flipped, setFlipped] = useState<{ from: unknown; values: Record<string, boolean> }>({ from: null, values: {} });
@@ -499,7 +510,7 @@ function SystemStatusCard() {
               checked={on}
               onChange={(next) => void flip(row, next)}
               label={row.label}
-              disabled={action.busy !== null || (locked && MONEY_SWITCHES.includes(row.id))}
+              disabled={action.busy !== null}
             />
           </li>
         );
@@ -513,7 +524,7 @@ function SystemStatusCard() {
         <h2 className="font-label-lg text-label-lg text-on-surface font-bold">System status</h2>
         <Chip tone={s.livePlayers > 0 ? 'good' : 'muted'}>{formatWhole(s.livePlayers)} playing now</Chip>
       </div>
-      {list(switches)}
+      {list(locked ? switches.filter((row) => !MONEY_SWITCHES.has(row.id)) : switches)}
       {games.length > 0 && (
         <>
           <h3 className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider px-1 pt-1">Games</h3>

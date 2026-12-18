@@ -33,7 +33,7 @@ type HoldKind = 'withdraw' | 'play';
 const ADMIN_MESSAGES: Record<string, string> = {
   owner_only: "Only the owner can make, change or remove admins, or change another admin's account.",
   cannot_change_self: "You can't suspend or change the role of your own account.",
-  support_admin_no_money: "Support admins can see money but can't add, take away or change it.",
+  support_admin_no_money: 'Money is for the owner and main admins only.',
   cannot_sign_out_self: 'To sign yourself out, use Log out.',
   database_not_ready: 'This control needs the latest database update. Paste the newest SQL file in Supabase first.',
   note_required: 'Write a reason of 3 to 200 characters.',
@@ -272,16 +272,8 @@ export function AccountControls({
         onChange={(to) => void changeRole(to)}
       />
 
-      {noMoney ? (
-        <Section title="Money">
-          <p className="flex items-start gap-1.5 font-body-sm text-body-sm text-on-surface-variant">
-            <Icon name="lock" className="text-[16px] shrink-0 mt-0.5" />
-            Support admins can&apos;t add money to or take money from a wallet.
-          </p>
-        </Section>
-      ) : (
-        <MoneyForms player={p} disabled={disabled || locked} run={run} />
-      )}
+      {/* Adding to or taking from a wallet: the owner and main admins only. */}
+      {!noMoney && <MoneyForms player={p} disabled={disabled || locked} run={run} />}
 
       <div className="flex flex-col gap-space-sm border-t border-white/5 pt-space-sm">
         <button
@@ -304,15 +296,17 @@ export function AccountControls({
                 Release
               </button>
             </Row>
-            <Row
-              title="Clear payout account"
-              help={p.payout_destination ? 'Remove the saved payout number. Not possible while a withdrawal is waiting.' : 'No payout account saved.'}
-            >
-              <button type="button" disabled={disabled || locked || noMoney || !p.payout_destination} onClick={clearPayout} className={BTN_DANGER}>
-                <Icon name="delete" className="text-[18px]" />
-                Clear
-              </button>
-            </Row>
+            {!noMoney && (
+              <Row
+                title="Clear payout account"
+                help={p.payout_destination ? 'Remove the saved payout number. Not possible while a withdrawal is waiting.' : 'No payout account saved.'}
+              >
+                <button type="button" disabled={disabled || locked || !p.payout_destination} onClick={clearPayout} className={BTN_DANGER}>
+                  <Icon name="delete" className="text-[18px]" />
+                  Clear
+                </button>
+              </Row>
+            )}
           </div>
         )}
       </div>
@@ -327,7 +321,7 @@ const ROLE_CHOICES: { value: RoleChoice; label: string; help: string }[] = [
   {
     value: 'support_admin',
     label: 'Support admin',
-    help: "Everything in Admin except money: they see deposits, withdrawals, payment SMS and crypto, but can't approve, decline or change them, or add to or take from a wallet.",
+    help: 'Everything in Admin except money: no withdrawals, deposits, payment SMS, crypto or money settings, and no adding to or taking from a wallet.',
   },
   { value: 'main_admin', label: 'Main admin', help: "Everything in Admin, except making, changing or removing admins." },
 ];

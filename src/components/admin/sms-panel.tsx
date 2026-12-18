@@ -26,7 +26,6 @@ import {
   useAdminHref,
   useConfirm,
   useLoad,
-  useMoneyLocked,
   when,
 } from './admin-ui';
 import type { AdminDeposit } from './deposits-panel';
@@ -153,7 +152,6 @@ function SmsCard({
   onOpenPlayer: (id: string) => void;
 }) {
   const confirm = useConfirm();
-  const locked = useMoneyLocked();
   const [matching, setMatching] = useState(false);
   const [note, setNote] = useState('');
   const [trusted, setTrusted] = useState(false);
@@ -249,7 +247,7 @@ function SmsCard({
               {trusted ? 'Trusted.' : `“${s.sender}” is trusted now.`} New SMS from it confirm deposits by themselves. Restore this one to match
               it.
             </p>
-          ) : locked ? null : (
+          ) : (
             <button type="button" disabled={busy} onClick={() => void trust()} className={`${BTN_QUIET} self-start`}>
               <Icon name="verified_user" className="text-[16px]" />
               Trust this sender
@@ -263,7 +261,7 @@ function SmsCard({
         )
       )}
 
-      {s.status === 'unmatched' && !matching && !locked && (
+      {s.status === 'unmatched' && !matching && (
         <div className="grid grid-cols-[1fr_auto_auto] gap-space-xs pt-space-xs">
           <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" aria-label="Note" className={INPUT} />
           <button type="button" disabled={busy} onClick={() => void action.run(s.id, 'admin_set_sms_status', { p_sms: s.id, p_status: 'ignored', p_note: note })} className={BTN_DANGER}>
@@ -274,7 +272,7 @@ function SmsCard({
           </button>
         </div>
       )}
-      {s.status === 'ignored' && !matching && !locked && (
+      {s.status === 'ignored' && !matching && (
         <div className="flex flex-wrap gap-space-xs">
           {/* An SMS goes back for automatic matching only when its sender is trusted. */}
           {restorable ? (

@@ -175,6 +175,13 @@ export const SECTIONS: Record<Section, SectionInfo> = {
   },
 };
 
+/** Money: support admins have none of these (no menu item, link or screen). */
+export const MONEY_SECTIONS: ReadonlySet<Section> = new Set<Section>(['withdrawals', 'deposits', 'sms', 'crypto', 'withdraw-rules', 'payments']);
+
+/** Whether an admin of this level may open a section (support admins: everything but money). */
+export const sectionAllowed = (id: Section | 'home', level: string | null | undefined) =>
+  id === 'home' || level !== 'support' || !MONEY_SECTIONS.has(id);
+
 /** The sidebar menu, grouped by what each section is for. */
 export const GROUPS: { title: string; items: (Section | 'home')[] }[] = [
   { title: 'Overview', items: ['home', 'audit'] },

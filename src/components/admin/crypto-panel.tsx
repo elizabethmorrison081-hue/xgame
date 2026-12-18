@@ -26,7 +26,6 @@ import {
   useConfirm,
   usePoll,
   when,
-  MoneyLock,
 } from './admin-ui';
 import { StaleNote, useFormSync, type FormSync } from './ops-form-sync';
 import { CRON_SECRET_MIN, cronSecretProblem } from './settings-rules';
@@ -133,8 +132,6 @@ export function CryptoPanel({ onChange }: { onChange: () => void }) {
         </div>
       )}
       <Checklist server={server} settings={settings} tick={tick} loadedAt={data.loadedAt ?? 0} />
-      {/* Support admins see these but can't change them. */}
-      <MoneyLock className="flex flex-col gap-space-md">
       <Scheduler settings={settings} tick={tick} server={server} onChanged={changed} />
       {USDT_NETWORKS.map((n) => (
         <NetworkCard key={n} network={n} overview={overview} server={server} onChanged={changed} />
@@ -152,7 +149,6 @@ export function CryptoPanel({ onChange }: { onChange: () => void }) {
           changed();
         }}
       />
-      </MoneyLock>
       <Activity overview={overview} />
       <button type="button" onClick={reload} className={`${BTN_QUIET} self-center`}>
         <Icon name="refresh" className="text-[18px]" />

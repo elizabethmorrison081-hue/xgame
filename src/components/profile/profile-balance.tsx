@@ -49,7 +49,7 @@ export function ProfileBalance() {
 const ADMIN_LEVELS: Record<string, string> = {
   owner: 'Owner · full access',
   main: 'Main admin · everything except managing admins',
-  support: 'Support admin · money is view-only',
+  support: 'Support admin · everything except money',
 };
 
 const ENTRY_PROBLEMS: Record<string, string> = {

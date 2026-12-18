@@ -1512,8 +1512,8 @@ const moneyFns = await q(`select p.proname, pg_get_function_identity_arguments(p
  where n.nspname = 'public' and p.proname in ('admin_adjust_wallet', 'admin_give_bonus', 'admin_clear_payout_account',
    'admin_approve_withdrawals', 'admin_decline_withdrawals', 'admin_review_withdrawal', 'admin_crypto_withdrawal',
    'admin_crypto_schedule', 'admin_review_deposit', 'admin_cancel_stale_deposits', 'admin_match_sms', 'admin_set_sms_status',
-   'admin_trust_sms_sender') order by 1`);
-assert.equal(moneyFns.length, 13);
+   'admin_trust_sms_sender', 'admin_withdrawals', 'admin_withdrawal_stats', 'admin_deposits', 'admin_sms') order by 1`);
+assert.equal(moneyFns.length, 17);
 for (const fn of moneyFns) {
   assert.ok(fn.guarded, fn.proname);
   // Called with nulls of the right types: the support admin is refused first.
@@ -1528,10 +1528,11 @@ await expectError(rpc(sup, 'admin_set_switch', { p_switch: 'withdrawals', p_on: 
 await expectError(rpc(sup, 'admin_set_switch', { p_switch: 'deposits_momo', p_on: true }), 'support_admin_no_money');
 await expectError(rpc(sup, 'admin_money_guard'), 'support_admin_no_money');
 assert.equal(await rpc(admin2, 'admin_money_guard'), true);
-// What support admins can do: see the money screens, and the rest of the admin.
-assert.ok(Array.isArray(await rpc(sup, 'admin_withdrawals')) || typeof (await rpc(sup, 'admin_withdrawals')) === 'object');
-await rpc(sup, 'admin_deposits');
-await rpc(sup, 'admin_sms');
+// Support admins can't read the money screens either; they keep the dashboard's totals and the rest.
+for (const fn of ['admin_withdrawals', 'admin_withdrawal_stats', 'admin_deposits', 'admin_sms']) {
+  await expectError(rpc(sup, fn), 'support_admin_no_money');
+  await rpc(admin2, fn);
+}
 await rpc(sup, 'admin_overview');
 await rpc(sup, 'admin_live_bets');
 await rpc(sup, 'admin_update_setting', { p_key: 'announcement', p_value: JSON.stringify(await setting('announcement')) });
@@ -1539,7 +1540,7 @@ await rpc(sup, 'admin_set_switch', { p_switch: 'signups', p_on: (await setting('
 await rpc(sup, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: false });
 await rpc(admin, 'admin_update_user', { p_user: sup.id, p_role: 'player' });
 await expectError(rpc(sup, 'admin_system_status'), 'forbidden');
-ok('admin levels: only the owner makes or changes admins; support admins see money but every money action and setting refuses them');
+ok('admin levels: only the owner makes or changes admins; support admins get no money lists, actions or settings');
 
 // Admin sessions expire
 await expectError(rpc(signedIn(admin, 13 * 3600), 'admin_system_status'), 'admin_reauth_required');

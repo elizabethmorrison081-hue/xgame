@@ -2627,9 +2627,9 @@ update public.app_settings
 -- =============================================================================
 
 -- Admin levels. The owner (owner_id) can do everything. A main admin can do everything except make,
--- change or remove admins. A support admin can do everything except money: they see deposits,
--- withdrawals, payment SMS, crypto and the money settings, but can't approve, decline or change
--- them, or move money in or out of a wallet. Admins from before the levels are main admins.
+-- change or remove admins. A support admin can do everything except money: no deposits,
+-- withdrawals, payment SMS, crypto or money settings, and no moving money in or out of a wallet
+-- (they still see the dashboard's totals). Admins from before the levels are main admins.
 alter table public.profiles add column if not exists admin_level text;
 do $$
 begin
@@ -3763,8 +3763,9 @@ begin
   end loop;
 end $$;
 
--- Support admins see money but can't act on it: each money action checks require_money_admin()
--- instead of require_admin(), including the ones defined in earlier migrations.
+-- Support admins have no money: each money action, and the money lists behind the money screens,
+-- check require_money_admin() instead of require_admin(), including the ones defined in earlier
+-- migrations. (The dashboard's totals, admin_overview, stay open to them.)
 do $$
 declare
   v_oid oid;
@@ -3778,7 +3779,8 @@ begin
        and p.proname in ('admin_adjust_wallet', 'admin_give_bonus', 'admin_clear_payout_account',
                          'admin_approve_withdrawals', 'admin_decline_withdrawals', 'admin_review_withdrawal',
                          'admin_crypto_withdrawal', 'admin_crypto_schedule', 'admin_review_deposit',
-                         'admin_cancel_stale_deposits', 'admin_match_sms', 'admin_set_sms_status', 'admin_trust_sms_sender')
+                         'admin_cancel_stale_deposits', 'admin_match_sms', 'admin_set_sms_status', 'admin_trust_sms_sender',
+                         'admin_withdrawals', 'admin_withdrawal_stats', 'admin_deposits', 'admin_sms')
   loop
     v_def := pg_catalog.pg_get_functiondef(v_oid);
     if position('public.require_admin()' in v_def) > 0 then

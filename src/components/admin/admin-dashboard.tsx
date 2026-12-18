@@ -9,9 +9,9 @@ import { onApiError } from '@/lib/api';
 import type { LiveTopic } from '@/lib/live';
 import { num } from '@/lib/money';
 import { AdminHome } from './admin-home';
-import { STATS_POLL_MS, toSection, type Overview, type Section } from './admin-sections';
+import { MONEY_SECTIONS, STATS_POLL_MS, toSection, type Overview, type Section } from './admin-sections';
 import { AdminShell } from './admin-shell';
-import { BTN_PRIMARY, ErrorNote, Loading, MoneyLock, ReauthNotice, useAdminHref, useLoad, useMoneyLocked, ViewOnlyNote } from './admin-ui';
+import { BTN_PRIMARY, ErrorNote, Loading, ReauthNotice, useAdminHref, useLoad, useMoneyLocked } from './admin-ui';
 import { AppContentPanel } from './app-panel';
 import { AuditPanel } from './audit-panel';
 import { CryptoPanel } from './crypto-panel';
@@ -35,9 +35,6 @@ const OVERVIEW_TOPICS: LiveTopic[] = ['withdrawals', 'deposits', 'sms', 'players
  * (/admin?s=withdrawals, and &player=<id> for one player) so links and the back button work.
  * Everything reloads by itself when something changes on the server.
  */
-/** The screens a support admin can only look at. */
-const MONEY_SECTIONS: ReadonlySet<Section> = new Set<Section>(['withdrawals', 'deposits', 'sms', 'crypto', 'withdraw-rules', 'payments']);
-
 export function AdminDashboard() {
   const { profile } = useApp();
   const router = useRouter();
@@ -169,14 +166,17 @@ export function AdminDashboard() {
     }
   }
 
-  // Support admins see money but can't act on it: a note on each money screen, and the money
-  // settings screens are read-only.
+  // Support admins have no money screens, also when one is opened by its address.
   if (moneyLocked && section !== null && MONEY_SECTIONS.has(section) && !reauth) {
     body = (
-      <>
-        <ViewOnlyNote />
-        {section === 'withdraw-rules' || section === 'payments' ? <MoneyLock>{body}</MoneyLock> : body}
-      </>
+      <div role="alert" className="rounded-lg bg-surface-container p-space-lg flex flex-col items-center gap-space-sm text-center">
+        <Icon name="lock" className="text-[30px] text-on-surface-variant" />
+        <h2 className="font-headline-md text-headline-md text-on-surface">Not available to support admins</h2>
+        <p className="font-body-md text-body-md text-on-surface-variant max-w-sm">Money is handled by the owner and main admins.</p>
+        <button type="button" onClick={() => open(null)} className={BTN_PRIMARY}>
+          Back to the dashboard
+        </button>
+      </div>
     );
   }
 
