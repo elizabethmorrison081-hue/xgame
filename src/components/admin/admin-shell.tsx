@@ -6,12 +6,13 @@ import { useApp, useSettings } from '@/components/app/app-provider';
 import { BrandMark, Wordmark } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
 import { GROUPS, groupOf, HOME, SECTIONS, type Overview, type Section, type SectionInfo } from './admin-sections';
-import { ConfirmProvider, CountBadge, keepFocusInside, LivePill, Loading } from './admin-ui';
+import { ConfirmProvider, CountBadge, keepFocusInside, LivePill, Loading, useAdminHref } from './admin-ui';
 
 /** A page of the admin: the dashboard ('home') or a section. */
 export type AdminPlace = Section | 'home';
 
-const hrefOf = (id: AdminPlace) => (id === 'home' ? '/admin' : `/admin?s=${id}`);
+/** Where a menu item goes, inside the dashboard's secret address (useAdminHref). */
+const hrefOf = (href: (query?: string) => string, id: AdminPlace) => (id === 'home' ? href() : href(`?s=${id}`));
 const infoOf = (id: AdminPlace): SectionInfo => (id === 'home' ? HOME : SECTIONS[id]);
 
 function countOf(id: AdminPlace, overview: Overview | null) {
@@ -40,6 +41,7 @@ export function AdminShell({
   const drawerId = useId();
   const count = current ? countOf(current, overview) : 0;
   const { maintenance } = useSettings();
+  const adminHref = useAdminHref();
 
   // While the drawer is open: the page behind doesn't scroll, focus is inside the drawer, Escape
   // closes it and focus goes back to the menu button afterwards.
@@ -153,7 +155,7 @@ export function AdminShell({
             {/* Players don't see the app right now (the dashboard has the switch). */}
             {maintenance.enabled && current && current !== 'home' && (
               <Link
-                href="/admin"
+                href={adminHref()}
                 className="flex items-center gap-1.5 rounded-lg bg-tertiary-container/20 px-space-md py-2 font-label-md text-label-md font-semibold text-tertiary hover:bg-tertiary-container/30 transition-colors"
               >
                 <Icon name="construction" className="text-[18px] shrink-0" />
@@ -211,6 +213,7 @@ function Sidebar({
   onClose?: () => void;
 }) {
   const { profile, signOut } = useApp();
+  const adminHref = useAdminHref();
   return (
     <>
       <div className="h-16 shrink-0 flex items-center gap-2 pl-space-lg pr-space-sm">
@@ -245,7 +248,7 @@ function Sidebar({
                 return (
                   <li key={id}>
                     <Link
-                      href={hrefOf(id)}
+                      href={hrefOf(adminHref, id)}
                       aria-current={active ? 'page' : undefined}
                       onClick={onNavigate}
                       className={`h-10 px-3 rounded-full flex items-center gap-3 font-label-lg text-label-lg transition-colors ${

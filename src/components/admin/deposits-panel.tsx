@@ -27,6 +27,7 @@ import {
   useConfirm,
   useLoad,
   when,
+  useMoneyLocked,
 } from './admin-ui';
 import { wholeIn } from './ops-format';
 
@@ -77,6 +78,7 @@ export function DepositsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id: s
     onChange();
   }, [reload, onChange]);
   const action = useAction(done);
+  const locked = useMoneyLocked();
 
   return (
     <div className="flex flex-col gap-space-sm">
@@ -105,7 +107,7 @@ export function DepositsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id: s
             MoMo deposits confirm themselves when the payment SMS arrives. Approve by hand only after checking the money is in
             your merchant account; approving credits the player at once.
           </p>
-          <StaleCleanup onDone={done} />
+          {!locked && <StaleCleanup onDone={done} />}
         </>
       )}
     </div>
@@ -195,6 +197,7 @@ function DepositCard({
   onOpenPlayer: (id: string) => void;
 }) {
   const confirm = useConfirm();
+  const locked = useMoneyLocked();
   const [amount, setAmount] = useState(String(num(d.amount)));
   const [note, setNote] = useState('');
   const open = d.status === 'awaiting_payment' || d.status === 'pending';
@@ -238,7 +241,7 @@ function DepositCard({
       {d.admin_note && <Detail label="Note" value={d.admin_note} />}
       {d.sms && <p className="rounded bg-surface-container-lowest p-2 font-body-sm text-[12px] text-on-surface-variant whitespace-pre-wrap break-words">{d.sms.body}</p>}
 
-      {open && (
+      {open && !locked && (
         <div className="grid grid-cols-2 gap-space-xs pt-space-xs">
           <input
             type="number"

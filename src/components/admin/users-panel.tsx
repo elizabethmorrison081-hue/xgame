@@ -10,7 +10,7 @@ import { SECTIONS } from './admin-sections';
 import { ago, BTN_QUIET, Card, Chip, Detail, Empty, ErrorNote, ghs, Loading, METHOD_NAMES, place, SearchBox, useLoad, when } from './admin-ui';
 import { AuditEntry } from './ops-audit';
 import type { AuditPage } from './ops-format';
-import { AccountControls } from './ops-player-actions';
+import { AccountControls, type AdminLevel } from './ops-player-actions';
 import type { Linked } from './withdrawals-panel';
 
 type UserRow = {
@@ -30,6 +30,7 @@ type UserRow = {
   withdraw_hold?: boolean;
   play_hold?: boolean;
   is_owner?: boolean;
+  admin_level?: AdminLevel | null;
 };
 
 type UserDetail = {
@@ -56,6 +57,7 @@ type UserDetail = {
     play_hold_reason?: string | null;
     sessions_revoked_at?: string | null;
     is_owner?: boolean;
+    admin_level?: AdminLevel | null;
   };
   balance: number;
   bonus_locked: number;
@@ -65,6 +67,9 @@ type UserDetail = {
   qualified: number;
   /** Newer databases only: false when only the owner may change this account. */
   can_manage?: boolean;
+  /** Newer databases only: whether the caller may make this user an admin or change their level, and the caller's own level. */
+  can_set_role?: boolean;
+  my_level?: AdminLevel | null;
   /** Newer databases only: the plans they bought, newest first. */
   orders?: PlanOrder[];
   transactions: { id: number; amount: number; balance_after: number; kind: string; reference: string | null; note: string | null; created_at: string }[];
@@ -189,10 +194,20 @@ function UserList({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 /** Admin, owner, suspended and hold chips, in the list and on the player's page. */
-function StatusChips({ p, showActive = false }: { p: Pick<UserRow, 'role' | 'status' | 'withdraw_hold' | 'play_hold' | 'is_owner'>; showActive?: boolean }) {
+function StatusChips({
+  p,
+  showActive = false,
+}: {
+  p: Pick<UserRow, 'role' | 'status' | 'withdraw_hold' | 'play_hold' | 'is_owner' | 'admin_level'>;
+  showActive?: boolean;
+}) {
   return (
     <>
-      {p.is_owner ? <Chip tone="good">Owner</Chip> : p.role === 'admin' && <Chip tone="good">Admin</Chip>}
+      {p.is_owner ? (
+        <Chip tone="good">Owner</Chip>
+      ) : (
+        p.role === 'admin' && <Chip tone="good">{p.admin_level === 'support' ? 'Support admin' : p.admin_level === 'main' ? 'Main admin' : 'Admin'}</Chip>
+      )}
       {p.status === 'suspended' ? <Chip tone="bad">Suspended</Chip> : showActive && <Chip>Active</Chip>}
       {p.withdraw_hold && <Chip tone="warn">Withdrawals held</Chip>}
       {p.play_hold && <Chip tone="warn">Play held</Chip>}
@@ -299,7 +314,7 @@ function UserDetailView({ id, onBack, onOpen }: { id: string; onBack: () => void
         </Card>
       )}
 
-      <AccountControls player={p} self={self} canManage={data.can_manage} onDone={reload} />
+      <AccountControls player={p} self={self} canManage={data.can_manage} canSetRole={data.can_set_role} myLevel={data.my_level} onDone={reload} />
 
       <Card>
         <h3 className="font-label-lg text-label-lg text-on-surface font-bold">Latest transactions</h3>

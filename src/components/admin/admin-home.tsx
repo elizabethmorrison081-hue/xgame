@@ -7,7 +7,20 @@ import type { IconName } from '@/components/icon-names';
 import type { LiveTopic } from '@/lib/live';
 import { formatMoney, formatWhole, num, parseTime } from '@/lib/money';
 import { STATS_POLL_MS, type Overview, type Section } from './admin-sections';
-import { ago, Card, Chip, ErrorNote, Loading, Toggle, useAction, useConfirm, useLoad, type ConfirmOptions } from './admin-ui';
+import {
+  ago,
+  Card,
+  Chip,
+  type ConfirmOptions,
+  ErrorNote,
+  Loading,
+  Toggle,
+  useAction,
+  useAdminHref,
+  useConfirm,
+  useLoad,
+  useMoneyLocked,
+} from './admin-ui';
 
 /**
  * The admin's start page: what is waiting for them, the switches that change the whole app
@@ -295,6 +308,10 @@ function SystemStatusCard() {
   // Polled for the players online now, which sends no signal.
   const status = useLoad<unknown>('admin_system_status', undefined, true, { live: STATUS_TOPICS, pollMs: STATS_POLL_MS });
   const action = useAction(status.reload);
+  const adminHref = useAdminHref();
+  // Support admins can't pause or open withdrawals or deposits.
+  const locked = useMoneyLocked();
+  const MONEY_SWITCHES = ['withdrawals', 'deposits_momo', 'deposits_crypto'];
   const confirm = useConfirm();
   // A switch the admin just flipped shows its new state until the next load arrives.
   const [flipped, setFlipped] = useState<{ from: unknown; values: Record<string, boolean> }>({ from: null, values: {} });
@@ -332,7 +349,7 @@ function SystemStatusCard() {
       id: 'maintenance',
       icon: 'construction',
       label: 'Maintenance mode',
-      href: '/admin?s=app',
+      href: adminHref('?s=app'),
       on: s.maintenance.enabled,
       note: (on) => (on ? 'On · players see the maintenance screen' : 'Off · the app is open'),
       warn: (on) => on,
@@ -363,7 +380,7 @@ function SystemStatusCard() {
       id: 'signups',
       icon: 'person_add',
       label: 'Sign-ups',
-      href: '/admin?s=security',
+      href: adminHref('?s=security'),
       on: s.signups.open,
       note: (on) => (on ? 'Open · new players can join' : 'Paused · nobody new can sign up'),
       warn: (on) => !on,
@@ -382,7 +399,7 @@ function SystemStatusCard() {
       id: 'withdrawals',
       icon: 'arrow_outward',
       label: 'Withdrawals',
-      href: '/admin?s=withdraw-rules',
+      href: adminHref('?s=withdraw-rules'),
       on: !w.paused,
       note: (on) =>
         !on
@@ -406,7 +423,7 @@ function SystemStatusCard() {
       id: 'deposits_momo',
       icon: 'add_card',
       label: 'MoMo deposits',
-      href: '/admin?s=payments',
+      href: adminHref('?s=payments'),
       on: s.deposits.momo,
       note: (on) => (on ? 'On' : "Off · players can't start MoMo deposits"),
       warn: (on) => !on,
@@ -425,7 +442,7 @@ function SystemStatusCard() {
       id: 'deposits_crypto',
       icon: 'currency_bitcoin',
       label: 'Crypto deposits',
-      href: '/admin?s=payments',
+      href: adminHref('?s=payments'),
       on: s.deposits.crypto,
       note: (on) => (on ? 'On' : "Off · players can't start crypto deposits"),
       warn: (on) => !on,
@@ -445,7 +462,7 @@ function SystemStatusCard() {
     id: `game:${g.slug}`,
     icon: 'sports_esports',
     label: g.title,
-    href: '/admin?s=games',
+    href: adminHref('?s=games'),
     on: g.active,
     note: (on) => (on ? 'On' : "Paused · players can't start new rounds"),
     warn: (on) => !on,
@@ -478,7 +495,12 @@ function SystemStatusCard() {
               </Link>
               <p className={`font-body-sm text-body-sm break-words ${warn ? 'text-tertiary' : 'text-on-surface-variant'}`}>{row.note(on)}</p>
             </div>
-            <Toggle checked={on} onChange={(next) => void flip(row, next)} label={row.label} disabled={action.busy !== null} />
+            <Toggle
+              checked={on}
+              onChange={(next) => void flip(row, next)}
+              label={row.label}
+              disabled={action.busy !== null || (locked && MONEY_SWITCHES.includes(row.id))}
+            />
           </li>
         );
       })}

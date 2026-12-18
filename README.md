@@ -50,7 +50,7 @@ Promo codes: `insert into public.promo_codes (code, reward, max_redemptions) val
 | `/team` | My Team: refer & earn, reached only from the Home dashboard |
 | `/games/aviator`, `/games/red-or-black`, `/games/bottle-flip` | The playable games, with real stakes |
 | `/deposit`, `/withdraw`, `/profile`, `/about`, `/support` | Pushed screens |
-| `/admin` | Admin dashboard (admins only), with a left sidebar (a drawer on phones) in five groups: **Overview** (dashboard, activity log), **Money** (withdrawals, deposits, payment SMS, crypto wallets), **Players** (players, devices), **Play & earn** (games, investment plans, rewards & tasks) and **Rules & settings** (withdrawal rules, deposit settings, sign-up & security, app & content). Sections open with `/admin?s=<id>` (old `?s=support` links open sign-up & security). |
+| secret address | Admin dashboard (admins only; see **Where Admin lives** below), with a left sidebar (a drawer on phones) in five groups: **Overview** (dashboard, activity log), **Money** (withdrawals, deposits, payment SMS, crypto wallets), **Players** (players, devices), **Play & earn** (games, investment plans, rewards & tasks) and **Rules & settings** (withdrawal rules, deposit settings, sign-up & security, app & content). Sections open with `?s=<id>` (old `?s=support` links open sign-up & security). |
 
 Signed-out visitors can open `/login`, `/signup`, `/about` and `/support`; everything else redirects
 to `/login` (`src/proxy.ts`).
@@ -183,6 +183,20 @@ is written to the activity log.
 - **The owner.** The oldest admin is the owner (`owner_id`, Admin > Sign-up & security). Other
   admins can't sign out, hold, suspend, demote or change the wallet of an admin while an owner is
   set; only the owner can hand ownership on.
+- **Admin levels** (`profiles.admin_level`). The **owner** can do everything. A **main admin** can
+  do everything except make, change or remove admins. A **support admin** can do everything except
+  money: they see Withdrawals, Deposits, Payment SMS, Crypto wallets and the money settings, but
+  can't approve, decline, match or change them, pause withdrawals or deposits, or add to, take from
+  or clear a player's wallet or payout account (the database refuses with `support_admin_no_money`).
+  Only the owner sets levels, in Admin > Players > Admin access (Player / Support admin / Main
+  admin); nobody changes their own. Admins from before the levels are main admins.
+- **Where Admin lives.** Not at `/admin` (that shows "not found"): the dashboard is at a secret
+  address, and admins open it from **Profile > Admin dashboard** (the server gives the address to
+  admins only; it is in none of the app's code). Set `ADMIN_PATH` on the server to choose it (12 to
+  64 lowercase letters, digits and dashes); without it the address is worked out from
+  `SUPABASE_SECRET_KEY` (`/xg-` and 24 letters and digits), so it stays the same between deploys.
+  Changing either one moves Admin. The address is an extra layer only: every admin action is still
+  checked by the database.
 - **Admin sessions** expire after `admin_security.session_hours` (12 by default): the admin is
   asked to log in again. "Sign out everywhere" and suspension end the player's sessions at once,
   including what Row Level Security lets an old token read.
@@ -320,7 +334,7 @@ switch on once `support_contacts` is filled in.
   rules, RLS, the ledger, games and their odds, rewards, referrals, payments, investment plans, the
   simulated crowd, the admin dashboard, the game list, automatic USDT with admin approval, and the
   admin control migration: live signals, switches, holds, sessions, the owner guard, MoMo SMS safety
-  and the activity log (126 checks).
+  and the activity log (127 checks).
 - `npm run test:crypto`: the automatic USDT jobs against the migrations and a simulated chain
   (add `-- --live` to also read TRON and BNB Smart Chain; nothing is sent).
 - `npm run test:money`: amounts in each player's currency (add `-- --live` to read today's rates).

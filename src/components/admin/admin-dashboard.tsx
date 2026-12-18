@@ -11,7 +11,7 @@ import { num } from '@/lib/money';
 import { AdminHome } from './admin-home';
 import { STATS_POLL_MS, toSection, type Overview, type Section } from './admin-sections';
 import { AdminShell } from './admin-shell';
-import { BTN_PRIMARY, ErrorNote, Loading, ReauthNotice, useLoad } from './admin-ui';
+import { BTN_PRIMARY, ErrorNote, Loading, MoneyLock, ReauthNotice, useAdminHref, useLoad, useMoneyLocked, ViewOnlyNote } from './admin-ui';
 import { AppContentPanel } from './app-panel';
 import { AuditPanel } from './audit-panel';
 import { CryptoPanel } from './crypto-panel';
@@ -35,11 +35,16 @@ const OVERVIEW_TOPICS: LiveTopic[] = ['withdrawals', 'deposits', 'sms', 'players
  * (/admin?s=withdrawals, and &player=<id> for one player) so links and the back button work.
  * Everything reloads by itself when something changes on the server.
  */
+/** The screens a support admin can only look at. */
+const MONEY_SECTIONS: ReadonlySet<Section> = new Set<Section>(['withdrawals', 'deposits', 'sms', 'crypto', 'withdraw-rules', 'payments']);
+
 export function AdminDashboard() {
   const { profile } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const isAdmin = profile?.role === 'admin';
+  const moneyLocked = useMoneyLocked();
+  const adminHref = useAdminHref();
 
   // Any admin call refused because the session is too old: the admin logs in again first.
   const [reauth, setReauth] = useState(false);
@@ -70,16 +75,16 @@ export function AdminDashboard() {
 
   // Old links: Support & security is now Sign-up & security.
   useEffect(() => {
-    if (raw === 'support') router.replace('/admin?s=security');
-  }, [raw, router]);
+    if (raw === 'support') router.replace(adminHref('?s=security'));
+  }, [raw, router, adminHref]);
 
   const open = useCallback(
     (next: Section | null, extra?: Record<string, string>) => {
       const query = next ? `?${new URLSearchParams({ s: next, ...extra })}` : '';
-      router.push(`/admin${query}`);
+      router.push(adminHref(query));
       window.scrollTo({ top: 0 });
     },
-    [router],
+    [router, adminHref],
   );
   const openPlayer = useCallback((id: string) => open('players', { player: id }), [open]);
 
@@ -162,6 +167,17 @@ export function AdminDashboard() {
         body = <AppContentPanel />;
         break;
     }
+  }
+
+  // Support admins see money but can't act on it: a note on each money screen, and the money
+  // settings screens are read-only.
+  if (moneyLocked && section !== null && MONEY_SECTIONS.has(section) && !reauth) {
+    body = (
+      <>
+        <ViewOnlyNote />
+        {section === 'withdraw-rules' || section === 'payments' ? <MoneyLock>{body}</MoneyLock> : body}
+      </>
+    );
   }
 
   return (

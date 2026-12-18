@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Icon } from '@/components/icon';
 import { SECTIONS } from './admin-sections';
-import { Card, Field, INPUT, MethodBadge } from './admin-ui';
+import { Card, Field, INPUT, MethodBadge, useAdminHref } from './admin-ui';
 import {
   chars,
   checkInt,
@@ -196,6 +196,7 @@ export function WithdrawRulesPanel() {
 }
 
 function Forms({ api }: { api: SettingsApi }) {
+  const adminHref = useAdminHref();
   const pause = useSettingForm(api, PAUSE);
   const hours = useSettingForm(api, HOURS);
   const amounts = useSettingForm(api, AMOUNTS);
@@ -259,7 +260,7 @@ function Forms({ api }: { api: SettingsApi }) {
             <Icon name="currency_bitcoin" className="text-[16px] shrink-0 mt-0.5" />
             <span className="min-w-0">
               {usdt} ·{' '}
-              <Link href="/admin?s=crypto" className="text-secondary font-semibold underline underline-offset-2">
+              <Link href={adminHref('?s=crypto')} className="text-secondary font-semibold underline underline-offset-2">
                 change in Crypto wallets
               </Link>
             </span>

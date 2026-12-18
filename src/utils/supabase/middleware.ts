@@ -12,13 +12,14 @@ const PUBLIC_PAGES = ["/login", "/signup", "/about", "/support"];
 /** Pages a signed-in player is sent away from. */
 const AUTH_PAGES = ["/login", "/signup"];
 
-export const createClient = (request: NextRequest) => {
-  // Create an unmodified response
-  let supabaseResponse = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
-  });
+export const createClient = (request: NextRequest, rewriteTo?: URL) => {
+  // Passes the request on with its (refreshed) cookies: to rewriteTo when given, which keeps the
+  // address in the browser.
+  const forward = () =>
+    rewriteTo
+      ? NextResponse.rewrite(rewriteTo, { request: { headers: request.headers } })
+      : NextResponse.next({ request: { headers: request.headers } });
+  let supabaseResponse = forward();
 
   const supabase = createServerClient(
     supabaseUrl!,
@@ -33,9 +34,7 @@ export const createClient = (request: NextRequest) => {
         },
         setAll(cookiesToSet, headers) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({
-            request,
-          })
+          supabaseResponse = forward()
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           )
@@ -51,10 +50,10 @@ export const createClient = (request: NextRequest) => {
 
 /**
  * Refreshes the session cookies on every request and keeps signed-out visitors on the
- * login page (and signed-in players off it).
+ * login page (and signed-in players off it). `rewriteTo`: the page that answers this address.
  */
-export async function updateSession(request: NextRequest) {
-  const { supabase, response } = createClient(request);
+export async function updateSession(request: NextRequest, rewriteTo?: URL) {
+  const { supabase, response } = createClient(request, rewriteTo);
 
   // Nothing may run between creating the client and this call: it refreshes the session.
   const { data, error } = await supabase.auth.getClaims();
@@ -91,7 +90,8 @@ function redirectKeepingCookies(url: URL, from: NextResponse) {
   const redirect = NextResponse.redirect(url);
   from.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
   from.headers.forEach((value, key) => {
-    if (key.toLowerCase() !== "location" && key.toLowerCase() !== "set-cookie") redirect.headers.set(key, value);
+    const name = key.toLowerCase();
+    if (name !== "location" && name !== "set-cookie" && name !== "x-middleware-rewrite") redirect.headers.set(key, value);
   });
   return redirect;
 }

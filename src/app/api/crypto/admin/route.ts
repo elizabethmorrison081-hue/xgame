@@ -18,10 +18,13 @@ const LOGIN_AGAIN = new Set(['not_authenticated', 'session_revoked', 'admin_reau
 /**
  * The signed-in admin's database client, or why not. The database's own admin check decides
  * (role, device check, session age), so its code (e.g. admin_reauth_required) reaches the page.
+ * `money`: an action that moves money, which support admins may not do.
  */
-async function adminClient(): Promise<{ supabase: Supabase; refused?: undefined } | { supabase?: undefined; refused: Response }> {
+async function adminClient(money = false): Promise<{ supabase: Supabase; refused?: undefined } | { supabase?: undefined; refused: Response }> {
   const supabase = createClient(await cookies());
-  const { error } = await supabase.rpc('admin_guard');
+  let { error } = await supabase.rpc(money ? 'admin_money_guard' : 'admin_guard');
+  // A database from before the admin levels has no admin_money_guard (and no support admins).
+  if (money && error && isMissingSchema(error)) ({ error } = await supabase.rpc('admin_guard'));
   if (!error) return { supabase };
   if (!isMissingSchema(error)) {
     // 42501: not signed in, so not allowed to call it at all.
@@ -78,7 +81,7 @@ export async function GET(request: NextRequest) {
 /** { action: 'run' } runs the jobs now; { action: 'schedule' } (re)creates the every-minute scheduler. */
 export async function POST(request: NextRequest) {
   if (crossSite(request)) return json({ ok: false, reason: 'forbidden' }, 403);
-  const { supabase, refused } = await adminClient();
+  const { supabase, refused } = await adminClient(true);
   if (refused) return refused;
   const body = await readJson(request, 1_000);
   if (body?.action === 'schedule') {

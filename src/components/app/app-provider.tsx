@@ -19,6 +19,8 @@ export type Profile = {
   timezone: string;
   referral_code: string;
   role: 'player' | 'admin';
+  /** For admins: 'owner', 'main' or 'support' (missing on an older database). */
+  admin_level?: 'owner' | 'main' | 'support' | null;
   status: 'active' | 'suspended';
   tier: string;
   created_at: string;
@@ -447,6 +449,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       timezone: me.timezone,
       referral_code: me.referral_code,
       role: me.role,
+      // An admin's level (owner, main or support); missing on an older database.
+      admin_level: me.role === 'admin' && ['owner', 'main', 'support'].includes(me.admin_level as string) ? me.admin_level : null,
       status: me.status,
       tier: me.tier,
       created_at: me.created_at,

@@ -23,8 +23,10 @@ import {
   METHOD_NAMES,
   SearchBox,
   useAction,
+  useAdminHref,
   useConfirm,
   useLoad,
+  useMoneyLocked,
   when,
 } from './admin-ui';
 import type { AdminDeposit } from './deposits-panel';
@@ -151,6 +153,7 @@ function SmsCard({
   onOpenPlayer: (id: string) => void;
 }) {
   const confirm = useConfirm();
+  const locked = useMoneyLocked();
   const [matching, setMatching] = useState(false);
   const [note, setNote] = useState('');
   const [trusted, setTrusted] = useState(false);
@@ -246,7 +249,7 @@ function SmsCard({
               {trusted ? 'Trusted.' : `“${s.sender}” is trusted now.`} New SMS from it confirm deposits by themselves. Restore this one to match
               it.
             </p>
-          ) : (
+          ) : locked ? null : (
             <button type="button" disabled={busy} onClick={() => void trust()} className={`${BTN_QUIET} self-start`}>
               <Icon name="verified_user" className="text-[16px]" />
               Trust this sender
@@ -260,7 +263,7 @@ function SmsCard({
         )
       )}
 
-      {s.status === 'unmatched' && !matching && (
+      {s.status === 'unmatched' && !matching && !locked && (
         <div className="grid grid-cols-[1fr_auto_auto] gap-space-xs pt-space-xs">
           <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" aria-label="Note" className={INPUT} />
           <button type="button" disabled={busy} onClick={() => void action.run(s.id, 'admin_set_sms_status', { p_sms: s.id, p_status: 'ignored', p_note: note })} className={BTN_DANGER}>
@@ -271,7 +274,7 @@ function SmsCard({
           </button>
         </div>
       )}
-      {s.status === 'ignored' && !matching && (
+      {s.status === 'ignored' && !matching && !locked && (
         <div className="flex flex-wrap gap-space-xs">
           {/* An SMS goes back for automatic matching only when its sender is trusted. */}
           {restorable ? (
@@ -384,6 +387,7 @@ function MatchPicker({
 
 /** How to send the merchant phones' SMS here. */
 function ForwarderSetup({ bare }: { bare?: boolean }) {
+  const adminHref = useAdminHref();
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => '');
   const url = `${origin}/api/momo/sms`;
   const body = (
@@ -404,7 +408,7 @@ function ForwarderSetup({ bare }: { bare?: boolean }) {
       </p>
       <p>
         Make sure the app sends who each SMS is from (the From or sender field), not just the text. Only SMS from your{' '}
-        <Link href="/admin?s=payments" className="text-secondary font-semibold underline underline-offset-2">
+        <Link href={adminHref('?s=payments')} className="text-secondary font-semibold underline underline-offset-2">
           trusted senders
         </Link>{' '}
         confirm deposits; any other SMS is kept here as from an untrusted sender.

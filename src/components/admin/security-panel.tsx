@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { SECTIONS } from './admin-sections';
-import { BTN_PRIMARY, Card, Chip, ErrorNote, Field, SearchBox, useAction, useConfirm, useLoad } from './admin-ui';
+import { BTN_PRIMARY, Card, Chip, ErrorNote, Field, SearchBox, useAction, useAdminHref, useConfirm, useLoad } from './admin-ui';
 import {
   CardHead,
   chars,
@@ -105,6 +105,7 @@ export function SecurityPanel() {
 }
 
 function Forms({ api }: { api: SettingsApi }) {
+  const adminHref = useAdminHref();
   const signups = useSettingForm(api, SIGNUPS);
   const checks = useSettingForm(api, CHECKS);
   const devices = useSettingForm(api, DEVICES);
@@ -117,7 +118,7 @@ function Forms({ api }: { api: SettingsApi }) {
         icon="support_agent"
         tone="muted"
         action={
-          <Link href="/admin?s=app" className="shrink-0 font-label-md text-label-md font-bold text-secondary underline underline-offset-2">
+          <Link href={adminHref('?s=app')} className="shrink-0 font-label-md text-label-md font-bold text-secondary underline underline-offset-2">
             Open
           </Link>
         }

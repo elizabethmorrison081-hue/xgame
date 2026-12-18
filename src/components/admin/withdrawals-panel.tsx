@@ -30,6 +30,7 @@ import {
   useConfirm,
   useLoad,
   when,
+  useMoneyLocked,
 } from './admin-ui';
 
 export type Linked = { id: string; name: string; phone: string; status: string; created_at: string; reasons: string[] };
@@ -139,6 +140,7 @@ export function WithdrawalsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id
     onChange();
   }, [reloadAll, onChange]);
   const action = useAction(done);
+  const locked = useMoneyLocked();
 
   const rows = data ?? [];
   const selectable = rows.filter(open);
@@ -247,7 +249,7 @@ export function WithdrawalsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id
         }}
       />
 
-      {selectable.length > 0 && (status === 'review' || status === 'approved') && (
+      {!locked && selectable.length > 0 && (status === 'review' || status === 'approved') && (
         <div className="rounded-lg bg-surface-container p-space-sm flex flex-col gap-space-xs">
           <label className="flex items-center gap-2 font-label-md text-label-md text-on-surface">
             <input
@@ -302,7 +304,7 @@ export function WithdrawalsPanel({ onOpenPlayer, onChange }: { onOpenPlayer: (id
             withdrawal={w}
             nextTime={nextTime}
             ticked={selected.has(w.id)}
-            onTick={open(w) && (status === 'review' || status === 'approved') ? () => tick(w.id) : undefined}
+            onTick={!locked && open(w) && (status === 'review' || status === 'approved') ? () => tick(w.id) : undefined}
             action={action}
             onApprove={() => void approve([w])}
             onDecline={(reason) => void decline([w], reason)}
@@ -334,6 +336,7 @@ function WithdrawalCard({
   onOpenPlayer: (id: string) => void;
 }) {
   const confirm = useConfirm();
+  const locked = useMoneyLocked();
   const [payoutRef, setPayoutRef] = useState('');
   const [note, setNote] = useState('');
   const busy = action.busy !== null;
@@ -465,7 +468,7 @@ function WithdrawalCard({
       )}
       {w.admin_note && <Detail label="Note" value={w.admin_note} />}
 
-      {pending && state !== 'sending' && (
+      {pending && state !== 'sending' && !locked && (
         <div className="grid grid-cols-2 gap-space-xs pt-space-xs">
           {state === 'review' || state === 'held' ? (
             <button type="button" disabled={busy} onClick={onApprove} className={`${BTN_PRIMARY} col-span-2`}>

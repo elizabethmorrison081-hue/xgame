@@ -21,14 +21,19 @@ export type ControlledPlayer = {
   play_hold?: boolean | null;
   play_hold_reason?: string | null;
   is_owner?: boolean | null;
+  /** 'owner', 'main' or 'support' for an admin (missing on an older database). */
+  admin_level?: AdminLevel | null;
 };
+
+export type AdminLevel = 'owner' | 'main' | 'support';
 
 type HoldKind = 'withdraw' | 'play';
 
 // Plainer words than the app's generic ones, for refusals only admins meet.
 const ADMIN_MESSAGES: Record<string, string> = {
-  owner_only: "Only the owner can change another admin's account.",
+  owner_only: "Only the owner can make, change or remove admins, or change another admin's account.",
   cannot_change_self: "You can't suspend or change the role of your own account.",
+  support_admin_no_money: "Support admins can see money but can't add, take away or change it.",
   cannot_sign_out_self: 'To sign yourself out, use Log out.',
   database_not_ready: 'This control needs the latest database update. Paste the newest SQL file in Supabase first.',
   note_required: 'Write a reason of 3 to 200 characters.',
@@ -52,17 +57,23 @@ const REASON_MAX = 200;
 /**
  * Everything an admin can do to one account, most used first: holds, suspend and sign out,
  * then money, then rarer controls under "More". Every action asks first.
- * `canManage` is admin_user's can_manage (false: only the owner may change this account).
+ * `canManage` is admin_user's can_manage (false: only the owner may change this account),
+ * `canSetRole` its can_set_role (only the owner makes or changes admins) and `myLevel` the
+ * signed-in admin's level (support admins can't move money). Both are missing on older databases.
  */
 export function AccountControls({
   player: p,
   self,
   canManage,
+  canSetRole,
+  myLevel,
   onDone,
 }: {
   player: ControlledPlayer;
   self: boolean;
   canManage?: boolean;
+  canSetRole?: boolean;
+  myLevel?: AdminLevel | null;
   onDone: () => void;
 }) {
   const confirm = useConfirm();
@@ -77,6 +88,7 @@ export function AccountControls({
   // with 'owner_only'). Older databases don't say (canManage undefined): the owner's page is locked.
   const locked = canManage === false || (Boolean(p.is_owner) && !self);
   const holdsKnown = typeof p.withdraw_hold === 'boolean' || typeof p.play_hold === 'boolean';
+  const noMoney = myLevel === 'support';
 
   /** Runs one action; true when it worked. */
   const attempt = async <T,>(id: string, call: () => Promise<T>, success: (result: T) => string) => {
@@ -130,28 +142,30 @@ export function AccountControls({
     });
   };
 
-  const changeRole = async () => {
-    const toAdmin = p.role !== 'admin';
+  const changeRole = async (to: RoleChoice) => {
+    const choice = ROLE_CHOICES.find((c) => c.value === to)!;
     const ok = await confirm(
-      toAdmin
+      to === 'player'
         ? {
-            title: `Make ${p.name} an admin?`,
-            body: 'They can see and change everything in Admin: money, players and settings.',
-            confirmLabel: 'Make admin',
-            danger: true,
-            requireText: 'ADMIN',
-          }
-        : {
             title: `Remove ${p.name}'s admin access?`,
             body: 'They become a normal player and lose access to Admin.',
             confirmLabel: 'Remove admin',
             danger: true,
             requireText: 'REMOVE',
+          }
+        : {
+            title: `Make ${p.name} a ${choice.label.toLowerCase()}?`,
+            body: choice.help,
+            confirmLabel: `Make ${choice.label.toLowerCase()}`,
+            danger: true,
+            requireText: 'ADMIN',
           },
     );
     if (!ok) return;
-    await run('role', 'admin_update_user', { p_user: p.id, p_role: toAdmin ? 'admin' : 'player' }, () =>
-      toAdmin ? `${p.name} is now an admin.` : `${p.name} is now a player.`,
+    // An older database knows only 'admin' and 'player'.
+    const role = canSetRole === undefined ? (to === 'player' ? 'player' : 'admin') : to;
+    await run('role', 'admin_update_user', { p_user: p.id, p_role: role }, () =>
+      to === 'player' ? `${p.name} is now a player.` : `${p.name} is now a ${choice.label.toLowerCase()}.`,
     );
   };
 
@@ -250,7 +264,24 @@ export function AccountControls({
         </div>
       </Section>
 
-      <MoneyForms player={p} disabled={disabled || locked} run={run} />
+      <RoleSection
+        player={p}
+        self={self}
+        canSetRole={canSetRole}
+        disabled={disabled || (canSetRole === undefined && locked)}
+        onChange={(to) => void changeRole(to)}
+      />
+
+      {noMoney ? (
+        <Section title="Money">
+          <p className="flex items-start gap-1.5 font-body-sm text-body-sm text-on-surface-variant">
+            <Icon name="lock" className="text-[16px] shrink-0 mt-0.5" />
+            Support admins can&apos;t add money to or take money from a wallet.
+          </p>
+        </Section>
+      ) : (
+        <MoneyForms player={p} disabled={disabled || locked} run={run} />
+      )}
 
       <div className="flex flex-col gap-space-sm border-t border-white/5 pt-space-sm">
         <button
@@ -277,24 +308,87 @@ export function AccountControls({
               title="Clear payout account"
               help={p.payout_destination ? 'Remove the saved payout number. Not possible while a withdrawal is waiting.' : 'No payout account saved.'}
             >
-              <button type="button" disabled={disabled || locked || !p.payout_destination} onClick={clearPayout} className={BTN_DANGER}>
+              <button type="button" disabled={disabled || locked || noMoney || !p.payout_destination} onClick={clearPayout} className={BTN_DANGER}>
                 <Icon name="delete" className="text-[18px]" />
                 Clear
-              </button>
-            </Row>
-            <Row
-              title={p.role === 'admin' ? 'Admin access' : 'Make admin'}
-              help={p.role === 'admin' ? 'This account can use Admin.' : 'Give this account full access to Admin.'}
-            >
-              <button type="button" disabled={self || locked || disabled} onClick={changeRole} className={p.role === 'admin' ? BTN_DANGER : BTN_QUIET}>
-                <Icon name="admin_panel_settings" className="text-[18px]" />
-                {p.role === 'admin' ? 'Remove admin' : 'Make admin'}
               </button>
             </Row>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+type RoleChoice = 'player' | 'support_admin' | 'main_admin';
+
+const ROLE_CHOICES: { value: RoleChoice; label: string; help: string }[] = [
+  { value: 'player', label: 'Player', help: 'No access to Admin.' },
+  {
+    value: 'support_admin',
+    label: 'Support admin',
+    help: "Everything in Admin except money: they see deposits, withdrawals, payment SMS and crypto, but can't approve, decline or change them, or add to or take from a wallet.",
+  },
+  { value: 'main_admin', label: 'Main admin', help: "Everything in Admin, except making, changing or removing admins." },
+];
+
+/** Player, support admin or main admin. Only the owner changes it (nobody changes their own). */
+function RoleSection({
+  player: p,
+  self,
+  canSetRole,
+  disabled,
+  onChange,
+}: {
+  player: ControlledPlayer;
+  self: boolean;
+  canSetRole?: boolean;
+  disabled: boolean;
+  onChange: (to: RoleChoice) => void;
+}) {
+  if (p.is_owner) {
+    return (
+      <Section title="Admin access">
+        <p className="font-body-sm text-body-sm text-on-surface-variant">The owner: full access, and the only one who can make or change admins.</p>
+      </Section>
+    );
+  }
+  // An older database: no levels, so admin is admin.
+  const levels = canSetRole !== undefined;
+  const current: RoleChoice = p.role !== 'admin' ? 'player' : p.admin_level === 'support' ? 'support_admin' : 'main_admin';
+  const choices = levels ? ROLE_CHOICES : ROLE_CHOICES.filter((c) => c.value !== 'support_admin');
+  const allowed = !self && (canSetRole ?? true) && !disabled;
+  const note = self
+    ? "You can't change your own access."
+    : canSetRole === false
+      ? 'Only the owner can make, change or remove admins.'
+      : ROLE_CHOICES.find((c) => c.value === current)!.help;
+  return (
+    <Section title="Admin access" help={note}>
+      <div
+        role="radiogroup"
+        aria-label={`${p.name}'s admin access`}
+        className="grid gap-1 rounded-full bg-surface-container-low p-1"
+        style={{ gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }}
+      >
+        {choices.map((c) => {
+          const on = (levels ? current : current === 'support_admin' ? 'main_admin' : current) === c.value;
+          return (
+            <button
+              key={c.value}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={!allowed || on}
+              onClick={() => onChange(c.value)}
+              className={`h-9 rounded-full font-label-sm text-label-sm font-bold transition-all ${on ? 'bg-secondary-container text-on-secondary-container' : 'text-on-surface-variant enabled:hover:text-on-surface disabled:opacity-60'}`}
+            >
+              {levels || c.value === 'player' ? c.label : 'Admin'}
+            </button>
+          );
+        })}
+      </div>
+    </Section>
   );
 }
 

@@ -15,10 +15,11 @@ import {
   ErrorNote,
   INPUT,
   Loading,
+  type PersonRef,
   place,
   PlayerLink,
-  type PersonRef,
   useAction,
+  useAdminHref,
   useConfirm,
   useLoad,
   when,
@@ -51,6 +52,7 @@ const NO_ARGS = {};
 const SHOW_ALLOWS = 5;
 
 export function DevicesPanel({ onOpenPlayer }: { onOpenPlayer: (id: string) => void }) {
+  const adminHref = useAdminHref();
   const blocks = useLoad<Block[]>('admin_device_blocks', { p_limit: 100 }, true, { live: LIVE });
   const allowAction = useAction(blocks.reload);
 
@@ -60,7 +62,7 @@ export function DevicesPanel({ onOpenPlayer }: { onOpenPlayer: (id: string) => v
         <Icon name="info" className="text-[16px] shrink-0 mt-0.5" />
         <span>
           How many accounts one device may have (strict or balanced) is set in{' '}
-          <Link href="/admin?s=security" className="font-semibold text-secondary underline decoration-white/20 underline-offset-2">
+          <Link href={adminHref('?s=security')} className="font-semibold text-secondary underline decoration-white/20 underline-offset-2">
             {SECTIONS.security.label}
           </Link>
           .

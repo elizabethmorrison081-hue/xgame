@@ -925,6 +925,7 @@ begin
       'timezone', p.timezone,
       'referral_code', p.referral_code,
       'role', p.role,
+      'admin_level', public.admin_level_of(p.id),
       'status', p.status,
       'tier', p.tier,
       'created_at', p.created_at,
@@ -2625,12 +2626,64 @@ update public.app_settings
 -- Admin: the owner, players, holds, sign-out everywhere, bonuses
 -- =============================================================================
 
+-- Admin levels. The owner (owner_id) can do everything. A main admin can do everything except make,
+-- change or remove admins. A support admin can do everything except money: they see deposits,
+-- withdrawals, payment SMS, crypto and the money settings, but can't approve, decline or change
+-- them, or move money in or out of a wallet. Admins from before the levels are main admins.
+alter table public.profiles add column if not exists admin_level text;
+do $$
+begin
+  alter table public.profiles add constraint profiles_admin_level_check check (admin_level in ('main', 'support'));
+exception when duplicate_object then
+  null;
+end $$;
+
 -- The owner admin (owner_id), or null.
 create or replace function public.owner_id() returns uuid
 language sql stable security definer set search_path = '' as $$
   select case when jsonb_typeof(s.v) = 'string' and s.v #>> '{}' ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
               then (s.v #>> '{}')::uuid end
     from (select public.setting('owner_id') as v) s
+$$;
+
+-- 'owner', 'main' or 'support' for an admin; null for anyone else.
+create or replace function public.admin_level_of(p_uid uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select case when p.role <> 'admin' then null
+              when p.id = public.owner_id() then 'owner'
+              else coalesce(p.admin_level, 'main') end
+    from public.profiles p
+   where p.id = p_uid
+$$;
+
+-- An admin allowed to act on money: anyone but a support admin.
+create or replace function public.require_money_admin() returns uuid
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_uid uuid := public.require_admin();
+begin
+  if public.admin_level_of(v_uid) = 'support' then
+    raise exception 'support_admin_no_money';
+  end if;
+  return v_uid;
+end;
+$$;
+
+-- Server routes that move money check the caller with this.
+create or replace function public.admin_money_guard() returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform public.require_money_admin();
+  return true;
+end;
+$$;
+
+-- Settings that decide where money goes and when (support admins can't change them).
+create or replace function public.money_setting(p_key text) returns boolean
+language sql immutable set search_path = '' as $$
+  select p_key in ('fx_ghs_per_usd', 'deposit_limits', 'withdraw_limits', 'withdraw_hours', 'withdraw_requires_deposit',
+                   'deposit_methods', 'momo_match', 'momo_accounts', 'momo_deposit_accounts', 'crypto_addresses',
+                   'crypto_auto', 'crypto_rules', 'crypto_cron', 'withdraw_rules', 'momo_senders')
 $$;
 
 -- Only the owner may act on another admin's account.
@@ -2666,31 +2719,47 @@ begin
 end;
 $$;
 
--- Changes a user's status or role. Only the owner can change another admin, nobody can change
--- their own; a suspension signs the player out everywhere.
+-- Changes a user's status or role. p_role: 'player', 'main_admin' ('admin' means the same) or
+-- 'support_admin'. Only the owner makes, changes or removes admins (while there is no owner, a main
+-- admin can), and only the owner changes another admin's account; nobody changes their own role
+-- or suspends themselves. A suspension signs the player out everywhere.
 create or replace function public.admin_update_user(p_user uuid, p_status text default null, p_role text default null)
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
   v_admin uuid := public.require_admin();
+  v_level text := public.admin_level_of(v_admin);
   v_row public.profiles;
+  v_role text;
+  v_new_level text;
+  v_changes_role boolean;
 begin
   if p_status is not null and p_status not in ('active', 'suspended') then
     raise exception 'invalid_status';
   end if;
-  if p_role is not null and p_role not in ('player', 'admin') then
+  if p_role is not null and p_role not in ('player', 'admin', 'main_admin', 'support_admin') then
     raise exception 'invalid_role';
   end if;
-  if p_user = v_admin and (p_status = 'suspended' or p_role = 'player') then
-    raise exception 'cannot_change_self';
-  end if;
-  perform 1 from public.profiles where id = p_user for update;
+  v_role := case when p_role is null then null when p_role = 'player' then 'player' else 'admin' end;
+  v_new_level := case when p_role = 'support_admin' then 'support' when v_role = 'admin' then 'main' end;
+  select * into v_row from public.profiles where id = p_user for update;
   if not found then
     raise exception 'user_not_found';
   end if;
+  v_changes_role := v_role is not null
+                    and (v_role <> v_row.role
+                         or (v_role = 'admin' and v_new_level is distinct from coalesce(v_row.admin_level, 'main')));
+  if p_user = v_admin and (p_status = 'suspended' or v_changes_role) then
+    raise exception 'cannot_change_self';
+  end if;
+  if v_changes_role and v_level is distinct from 'owner'
+     and (public.owner_id() is not null or v_level = 'support') then
+    raise exception 'owner_only';
+  end if;
   perform public.check_owner(v_admin, p_user);
   update public.profiles
-     set status = coalesce(p_status, status), role = coalesce(p_role, role),
+     set status = coalesce(p_status, status), role = coalesce(v_role, role),
+         admin_level = case when not v_changes_role then admin_level when v_role = 'admin' then v_new_level end,
          sessions_revoked_at = case when p_status = 'suspended' and status <> 'suspended' then now()
                                     else sessions_revoked_at end
    where id = p_user
@@ -2700,7 +2769,8 @@ begin
     delete from public.verified_sessions where user_id = p_user;
     perform public.end_auth_sessions(p_user);
   end if;
-  return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'role', v_row.role);
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'role', v_row.role,
+                            'admin_level', public.admin_level_of(v_row.id));
 end;
 $$;
 
@@ -2946,6 +3016,11 @@ begin
   end if;
   return jsonb_build_object(
     'can_manage', not (v_p.role = 'admin' and v_owner is not null and v_owner is distinct from v_admin),
+    -- Whether the caller may make this user an admin, change their level or remove them as one.
+    'can_set_role', v_p.id <> v_admin
+                    and (public.admin_level_of(v_admin) = 'owner'
+                         or (v_owner is null and public.admin_level_of(v_admin) = 'main')),
+    'my_level', public.admin_level_of(v_admin),
     'orders', coalesce((
       select jsonb_agg(jsonb_build_object('id', o.id, 'plan_name', o.plan_name, 'price', o.price,
                                           'daily_income', o.daily_income, 'days_paid', o.days_paid, 'days', o.days,
@@ -2961,6 +3036,7 @@ begin
       'withdraw_hold', v_p.withdraw_hold, 'withdraw_hold_reason', v_p.withdraw_hold_reason,
       'play_hold', v_p.play_hold, 'play_hold_reason', v_p.play_hold_reason,
       'sessions_revoked_at', v_p.sessions_revoked_at,
+      'admin_level', public.admin_level_of(v_p.id),
       'is_owner', v_p.id is not distinct from v_owner),
     'balance', coalesce(public.balance_of(p_user), 0),
     'bonus_locked', public.bonus_locked(p_user),
@@ -3010,6 +3086,7 @@ begin
               'withdrawn', (select coalesce(sum(net_amount), 0) from public.withdrawals where user_id = p.id and status = 'paid'),
               'last_seen', (select max(created_at) from public.device_events where user_id = p.id and event = 'login'),
               'withdraw_hold', p.withdraw_hold, 'play_hold', p.play_hold,
+              'admin_level', public.admin_level_of(p.id),
               'is_owner', p.id is not distinct from v_owner
             ) as row
             from public.profiles p
@@ -3109,6 +3186,9 @@ begin
   if p_key = 'owner_id' and public.owner_id() is not null and public.owner_id() <> v_admin then
     raise exception 'owner_only';
   end if;
+  if public.money_setting(p_key) and public.admin_level_of(v_admin) = 'support' then
+    raise exception 'support_admin_no_money';
+  end if;
   if not public.setting_valid(p_key, v_value) then
     raise exception 'invalid_setting_value';
   end if;
@@ -3159,7 +3239,12 @@ declare
   v_msg_field text;
   v_value jsonb;
 begin
-  perform public.require_admin();
+  -- Pausing withdrawals or deposits is a money switch.
+  if p_switch in ('withdrawals', 'deposits_momo', 'deposits_crypto') then
+    perform public.require_money_admin();
+  else
+    perform public.require_admin();
+  end if;
   if p_on is null then
     raise exception 'invalid_switch';
   end if;
@@ -3670,10 +3755,35 @@ begin
          'admin_give_bonus', 'admin_clear_payout_account', 'admin_device_allows', 'admin_revoke_device_allow',
          'admin_release_devices', 'admin_cancel_stale_deposits', 'admin_trust_sms_sender', 'admin_delete_promo',
          'admin_save_promo', 'admin_set_sms_status', 'admin_overview', 'admin_set_player_tier', 'admin_rename_player',
-         'admin_begin_password_reset', 'admin_live_bets')
+         'admin_begin_password_reset', 'admin_live_bets', 'admin_level_of', 'require_money_admin', 'admin_money_guard',
+         'money_setting')
   loop
     execute format('revoke all on function %s from public, anon, authenticated', v_fn);
     execute format('grant execute on function %s to service_role', v_fn);
+  end loop;
+end $$;
+
+-- Support admins see money but can't act on it: each money action checks require_money_admin()
+-- instead of require_admin(), including the ones defined in earlier migrations.
+do $$
+declare
+  v_oid oid;
+  v_def text;
+begin
+  for v_oid in
+    select p.oid
+      from pg_catalog.pg_proc p
+      join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname in ('admin_adjust_wallet', 'admin_give_bonus', 'admin_clear_payout_account',
+                         'admin_approve_withdrawals', 'admin_decline_withdrawals', 'admin_review_withdrawal',
+                         'admin_crypto_withdrawal', 'admin_crypto_schedule', 'admin_review_deposit',
+                         'admin_cancel_stale_deposits', 'admin_match_sms', 'admin_set_sms_status', 'admin_trust_sms_sender')
+  loop
+    v_def := pg_catalog.pg_get_functiondef(v_oid);
+    if position('public.require_admin()' in v_def) > 0 then
+      execute replace(v_def, 'public.require_admin()', 'public.require_money_admin()');
+    end if;
   end loop;
 end $$;
 
@@ -3683,6 +3793,7 @@ grant execute on function public.session_ok() to authenticated;
 
 -- Player API (each function checks the caller itself)
 grant execute on function public.admin_guard() to authenticated;
+grant execute on function public.admin_money_guard() to authenticated;
 grant execute on function public.player_guard() to authenticated;
 grant execute on function public.me() to authenticated;
 grant execute on function public.withdraw_state() to authenticated;

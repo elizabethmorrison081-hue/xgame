@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { useAdminEntry } from '@/components/app/admin-entry';
 import { useApp } from '@/components/app/app-provider';
 import { Icon } from '@/components/icon';
 import { countryName, flagEmoji } from '@/lib/phone';
@@ -45,24 +46,54 @@ export function ProfileBalance() {
   );
 }
 
-/** Admin shortcut, shown to admins only. */
+const ADMIN_LEVELS: Record<string, string> = {
+  owner: 'Owner · full access',
+  main: 'Main admin · everything except managing admins',
+  support: 'Support admin · money is view-only',
+};
+
+const ENTRY_PROBLEMS: Record<string, string> = {
+  admin_path_missing: "Admin can't open: set ADMIN_PATH or SUPABASE_SECRET_KEY where the app is hosted.",
+  admin_path_invalid: 'ADMIN_PATH on the server must be 12 to 64 lowercase letters, digits and dashes.',
+};
+
+/**
+ * The way into the admin dashboard, for admins only. Its address is secret (Admin is not at
+ * /admin): the server gives it to admins only.
+ */
 export function AdminLink() {
   const { profile } = useApp();
-  if (profile?.role !== 'admin') return null;
-  return (
-    <Link
-      href="/admin"
-      className="rounded-lg bg-surface-container p-space-md flex items-center gap-space-sm shadow-md hover:bg-surface-container-high transition-colors"
-    >
+  const { admin, path, code } = useAdminEntry();
+  if (!admin) return null;
+  const cls = 'rounded-lg bg-surface-container p-space-md flex items-center gap-space-sm shadow-md';
+  const body = (
+    <>
       <div className="w-10 h-10 rounded-full bg-surface-container-highest flex items-center justify-center shrink-0 text-tertiary">
         <Icon name="admin_panel_settings" className="text-[20px]" />
       </div>
-      <div className="flex-1 flex flex-col">
-        <span className="font-label-lg text-label-lg text-on-surface font-semibold">Admin queue</span>
-        <span className="font-body-sm text-body-sm text-on-surface-variant">Confirm deposits and pay out withdrawals</span>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <span className="font-label-lg text-label-lg text-on-surface font-semibold">Admin dashboard</span>
+        <span className={`font-body-sm text-body-sm ${path || !code ? 'text-on-surface-variant' : 'text-error'}`}>
+          {path || !code
+            ? (ADMIN_LEVELS[profile?.admin_level ?? ''] ?? 'Players, money and settings')
+            : (ENTRY_PROBLEMS[code] ?? "Couldn't open Admin. Reload the page to try again.")}
+        </span>
       </div>
-      <Icon name="chevron_right" className="text-[20px] text-on-surface-variant" />
+      {path ? (
+        <Icon name="chevron_right" className="text-[20px] text-on-surface-variant" />
+      ) : (
+        !code && <Icon name="progress_activity" className="text-[18px] text-on-surface-variant animate-spin" />
+      )}
+    </>
+  );
+  return path ? (
+    <Link href={path} className={`${cls} hover:bg-surface-container-high transition-colors`}>
+      {body}
     </Link>
+  ) : (
+    <div aria-disabled="true" className={cls}>
+      {body}
+    </div>
   );
 }
 

@@ -1477,6 +1477,70 @@ await rpc(admin2, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_ho
 await rpc(admin, 'admin_set_player_hold', { p_user: admin2.id, p_kind: 'withdraw', p_hold: false });
 ok('only the owner can change another admin (role, status, holds, sign-out, wallet) or pass ownership on');
 
+// Admin levels: the owner makes, changes and removes admins; a main admin can do everything else;
+// a support admin everything but money.
+const sup = await fresh('Support Admin');
+const cand = await fresh('Admin Candidate');
+assert.deepEqual([(await rpc(admin, 'me')).admin_level, (await rpc(admin2, 'me')).admin_level, (await rpc(pl, 'me')).admin_level],
+  ['owner', 'main', null]);
+await expectError(rpc(admin2, 'admin_update_user', { p_user: cand.id, p_role: 'main_admin' }), 'owner_only');
+await expectError(rpc(admin2, 'admin_update_user', { p_user: cand.id, p_role: 'support_admin' }), 'owner_only');
+let lvl = await rpc(admin, 'admin_update_user', { p_user: sup.id, p_role: 'support_admin' });
+assert.deepEqual([lvl.role, lvl.admin_level], ['admin', 'support']);
+assert.equal((await rpc(sup, 'me')).admin_level, 'support');
+await expectError(rpc(admin2, 'admin_update_user', { p_user: sup.id, p_role: 'player' }), 'owner_only');
+await expectError(rpc(admin2, 'admin_update_user', { p_user: sup.id, p_role: 'main_admin' }), 'owner_only');
+await expectError(rpc(sup, 'admin_update_user', { p_user: cand.id, p_role: 'support_admin' }), 'owner_only');
+await expectError(rpc(admin, 'admin_update_user', { p_user: admin.id, p_role: 'support_admin' }), 'cannot_change_self');
+// Changing only the status (not the role) is still fine for a main admin, on a player.
+await rpc(admin2, 'admin_update_user', { p_user: cand.id, p_status: 'active', p_role: 'player' });
+assert.deepEqual([(await rpc(admin2, 'admin_user', { p_user: cand.id })).can_set_role, (await rpc(admin2, 'admin_user', { p_user: cand.id })).my_level],
+  [false, 'main']);
+assert.equal((await rpc(admin, 'admin_user', { p_user: cand.id })).can_set_role, true);
+assert.equal((await rpc(admin, 'admin_user', { p_user: admin.id })).can_set_role, false);
+assert.equal((await rpc(admin, 'admin_user', { p_user: sup.id })).profile.admin_level, 'support');
+lvl = await rpc(admin, 'admin_update_user', { p_user: cand.id, p_role: 'main_admin' });
+assert.deepEqual([lvl.role, lvl.admin_level], ['admin', 'main']);
+lvl = await rpc(admin, 'admin_update_user', { p_user: cand.id, p_role: 'player' });
+assert.deepEqual([lvl.role, lvl.admin_level], ['player', null]);
+assert.equal((await q(`select admin_level from public.profiles where id = $1`, [cand.id]))[0].admin_level, null);
+
+// Every money action refuses a support admin before anything else; a main admin gets past it.
+const moneyFns = await q(`select p.proname, pg_get_function_identity_arguments(p.oid) as args,
+    pg_get_functiondef(p.oid) like '%require_money_admin()%' as guarded
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'public' and p.proname in ('admin_adjust_wallet', 'admin_give_bonus', 'admin_clear_payout_account',
+   'admin_approve_withdrawals', 'admin_decline_withdrawals', 'admin_review_withdrawal', 'admin_crypto_withdrawal',
+   'admin_crypto_schedule', 'admin_review_deposit', 'admin_cancel_stale_deposits', 'admin_match_sms', 'admin_set_sms_status',
+   'admin_trust_sms_sender') order by 1`);
+assert.equal(moneyFns.length, 13);
+for (const fn of moneyFns) {
+  assert.ok(fn.guarded, fn.proname);
+  // Called with nulls of the right types: the support admin is refused first.
+  const nulls = fn.args ? fn.args.split(', ').map((a) => `null::${a.trim().split(/\s+/).slice(1).join(' ')}`).join(', ') : '';
+  await expectError(as(db, sup, `select public.${fn.proname}(${nulls})`), 'support_admin_no_money');
+  const asMain = await as(db, admin2, `select public.${fn.proname}(${nulls})`).then(() => '', (e) => e.message);
+  assert.ok(!asMain.includes('support_admin_no_money'), fn.proname);
+}
+await expectError(rpc(sup, 'admin_update_setting', { p_key: 'momo_deposit_accounts', p_value: JSON.stringify(await setting('momo_deposit_accounts') ?? []) }), 'support_admin_no_money');
+await expectError(rpc(sup, 'admin_update_setting', { p_key: 'withdraw_rules', p_value: JSON.stringify(await setting('withdraw_rules')) }), 'support_admin_no_money');
+await expectError(rpc(sup, 'admin_set_switch', { p_switch: 'withdrawals', p_on: true }), 'support_admin_no_money');
+await expectError(rpc(sup, 'admin_set_switch', { p_switch: 'deposits_momo', p_on: true }), 'support_admin_no_money');
+await expectError(rpc(sup, 'admin_money_guard'), 'support_admin_no_money');
+assert.equal(await rpc(admin2, 'admin_money_guard'), true);
+// What support admins can do: see the money screens, and the rest of the admin.
+assert.ok(Array.isArray(await rpc(sup, 'admin_withdrawals')) || typeof (await rpc(sup, 'admin_withdrawals')) === 'object');
+await rpc(sup, 'admin_deposits');
+await rpc(sup, 'admin_sms');
+await rpc(sup, 'admin_overview');
+await rpc(sup, 'admin_live_bets');
+await rpc(sup, 'admin_update_setting', { p_key: 'announcement', p_value: JSON.stringify(await setting('announcement')) });
+await rpc(sup, 'admin_set_switch', { p_switch: 'signups', p_on: (await setting('signup_status'))?.open !== false });
+await rpc(sup, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: false });
+await rpc(admin, 'admin_update_user', { p_user: sup.id, p_role: 'player' });
+await expectError(rpc(sup, 'admin_system_status'), 'forbidden');
+ok('admin levels: only the owner makes or changes admins; support admins see money but every money action and setting refuses them');
+
 // Admin sessions expire
 await expectError(rpc(signedIn(admin, 13 * 3600), 'admin_system_status'), 'admin_reauth_required');
 await expectError(rpc({ ...admin, claims: { amr: null } }, 'admin_system_status'), 'admin_reauth_required');
@@ -2219,18 +2283,20 @@ for (const bad of [
 ]) {
   await expectError(poolSay(bad), 'invalid_setting_value');
 }
-await poolSay([acct('mtn', '0240000011', 'XGAME MTN'), acct('telecel', '0200000012', 'XGAME Telecel'), acct('at', '0270000013', '', false)]);
+// Several numbers on one network are fine (only the same number twice is refused).
+await poolSay([acct('mtn', '0240000011', 'XGAME MTN'), acct('telecel', '0200000012', 'XGAME Telecel'), acct('at', '0270000013', '', false),
+  acct('mtn', '0540000014', 'XGAME MTN 2')]);
 assert.equal((await rpc(ANON, 'get_public_settings')).momo_deposit_accounts, undefined, 'players never get the list');
 assert.equal((await rpc(ANON, 'get_public_settings')).momo_accounts, undefined, 'nor the old numbers');
 const poolPlayer = await fresh('Pool Payer');
 const seen = new Map();
-for (let i = 0; i < 24; i++) {
+for (let i = 0; i < 36; i++) {
   const d = await rpc(poolPlayer, 'create_deposit', { p_method: 'momo', p_amount: 20 + i, p_payer_phone: '0559000777' });
   seen.set(d.pay_to, [d.method, d.pay_to_name]);
   await rpc(poolPlayer, 'cancel_deposit', { p_deposit: d.id });
 }
-assert.deepEqual(Object.fromEntries(seen), { '0240000011': ['mtn', 'XGAME MTN'], '0200000012': ['telecel', 'XGAME Telecel'] },
-  'both accounts in use come up, never the one switched off');
+assert.deepEqual(Object.fromEntries([...seen].sort()), { '0200000012': ['telecel', 'XGAME Telecel'], '0240000011': ['mtn', 'XGAME MTN'],
+  '0540000014': ['mtn', 'XGAME MTN 2'] }, 'every account in use comes up, both MTN ones included, never the one switched off');
 // Older app versions ask for a network: one of its accounts in use.
 const byNet = await rpc(poolPlayer, 'create_deposit', { p_method: 'telecel', p_amount: 40, p_payer_phone: '0559000777' });
 assert.deepEqual([byNet.method, byNet.pay_to], ['telecel', '0200000012']);
@@ -2255,13 +2321,14 @@ assert.deepEqual(anonCan, ['get_public_settings', 'is_admin']);
 const playerCan = (fn) => q(`select has_function_privilege('authenticated', p.oid, 'execute') as ok from pg_proc p
    join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn]).then((r) => r.every((x) => x.ok));
 for (const fn of ['live_touch', 'live_touch_user', 'live_cleanup', 'acting_admin', 'audit_admin_change', 'session_revoked', 'crypto_open_due',
-  'require_player_any', 'game_open', 'momo_sender_trusted', 'setting_valid', 'owner_id', 'end_auth_sessions']) {
+  'require_player_any', 'game_open', 'momo_sender_trusted', 'setting_valid', 'owner_id', 'end_auth_sessions',
+  'admin_level_of', 'require_money_admin', 'money_setting']) {
   assert.equal(await playerCan(fn), false, fn);
 }
 for (const fn of ['admin_guard', 'player_guard', 'admin_system_status', 'admin_set_switch', 'admin_audit_log', 'admin_tasks', 'admin_save_task',
   'admin_delete_task', 'admin_games_catalog', 'admin_update_game', 'admin_set_player_hold', 'admin_sign_out_user', 'admin_give_bonus',
   'admin_clear_payout_account', 'admin_device_allows', 'admin_revoke_device_allow', 'admin_release_devices', 'admin_cancel_stale_deposits',
-  'admin_trust_sms_sender', 'admin_delete_promo', 'admin_save_promo', 'admin_live_bets', 'is_admin']) {
+  'admin_trust_sms_sender', 'admin_delete_promo', 'admin_save_promo', 'admin_live_bets', 'admin_money_guard', 'is_admin']) {
   assert.equal(await playerCan(fn), true, fn);
 }
 assert.equal(await rpc(SERVICE, 'crypto_open_due', { p_user: pl.id }), true);

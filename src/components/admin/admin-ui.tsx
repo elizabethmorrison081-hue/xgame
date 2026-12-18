@@ -453,6 +453,46 @@ export function useConfirm(): ConfirmFn {
   return use(ConfirmContext) ?? browserConfirm;
 }
 
+const AdminBaseContext = createContext('');
+
+/** The dashboard's secret address, from the server (Admin is never at /admin). */
+export function AdminBaseProvider({ base, children }: { base: string; children: ReactNode }) {
+  return <AdminBaseContext value={base}>{children}</AdminBaseContext>;
+}
+
+/** A link inside Admin: `href('?s=games')` is the Games section at the secret address. */
+export function useAdminHref() {
+  const base = use(AdminBaseContext);
+  return useCallback((query = '') => `${base}${query}`, [base]);
+}
+
+/** True for a support admin: they see money but can't approve, decline or change it (the database refuses them too). */
+export function useMoneyLocked() {
+  return useApp().profile?.admin_level === 'support';
+}
+
+/** Turns off every button and field inside it for a support admin. */
+export function MoneyLock({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const locked = useMoneyLocked();
+  return (
+    <fieldset disabled={locked} className={`min-w-0 ${className}`}>
+      {children}
+    </fieldset>
+  );
+}
+
+/** At the top of a money screen, for a support admin. */
+export function ViewOnlyNote() {
+  return (
+    <p className="flex items-start gap-1.5 rounded-lg border border-tertiary/30 bg-tertiary/10 px-space-md py-space-sm font-body-sm text-body-sm text-on-surface">
+      <Icon name="visibility" className="text-[18px] shrink-0 text-tertiary" />
+      <span>
+        <b className="font-semibold">View only.</b> Support admins can see money here but can&apos;t approve, decline or change it.
+      </span>
+    </p>
+  );
+}
+
 /** Shows the dialogs asked for with useConfirm. AdminShell renders it around the admin screens. */
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<{ id: number; opts: ConfirmOptions; opener: HTMLElement | null } | null>(null);

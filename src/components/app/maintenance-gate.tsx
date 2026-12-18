@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { useAdminEntry } from '@/components/app/admin-entry';
 import { PUBLIC_PAGES, useApp } from '@/components/app/app-provider';
 import { BrandMark, Wordmark } from '@/components/brand-logo';
 import { Icon } from '@/components/icon';
@@ -102,8 +103,10 @@ export function MaintenanceGate({ children }: { children: ReactNode }) {
     if (player) reloadOpen();
   });
   const blocked = player && keptOut(pathname, betInPlay);
-  // The admin dashboard shows the switch itself.
-  const strip = enabled && admin && !pathname.startsWith('/admin');
+  // The admin dashboard shows the switch itself (at its secret address; under the hood it is /admin).
+  const { path: adminBase } = useAdminEntry();
+  const inAdmin = pathname === '/admin' || (adminBase !== null && (pathname === adminBase || pathname.startsWith(`${adminBase}/`)));
+  const strip = enabled && admin && !inAdmin;
 
   useEffect(() => {
     if (!strip) return;
@@ -131,9 +134,11 @@ export function MaintenanceGate({ children }: { children: ReactNode }) {
           <div className="h-6 px-space-md flex items-center justify-center gap-1.5 font-label-sm text-label-sm font-bold uppercase tracking-wider">
             <Icon name="construction" className="text-[14px]" />
             <span className="truncate">Maintenance mode is on</span>
-            <Link href="/admin" className="shrink-0 underline underline-offset-2">
-              Manage
-            </Link>
+            {adminBase && (
+              <Link href={adminBase} className="shrink-0 underline underline-offset-2">
+                Manage
+              </Link>
+            )}
           </div>
         </div>
       )}
