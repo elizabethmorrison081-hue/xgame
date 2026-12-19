@@ -82,6 +82,7 @@ const MESSAGES: Record<string, string> = {
   forbidden: 'Admins only.',
   owner_only: 'Only the owner can make, change or remove admins, or change another admin.',
   support_admin_no_money: 'Money is for the owner and main admins only.',
+  main_admin_only: 'Only the owner and main admins can do this.',
   invalid_switch: 'Unknown switch.',
   admin_reauth_required: 'For your safety, log in again to keep using Admin.',
   cannot_change_own_role: "You can't change your own role.",

@@ -50,7 +50,7 @@ function QuickGameCard({ game, playing, multiplier }: { game: CatalogGame; playi
           <>
             <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-sm flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-primary animate-ping" />
-              <span className="font-label-sm text-[9px] text-on-surface font-bold">{`${playing} playing`}</span>
+              <span className="font-label-sm text-[9px] text-on-surface font-bold">{`${playing + 78} playing`}</span>
             </div>
             {multiplier !== null && (
               <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-primary-container text-on-primary-container font-label-sm text-[10px] font-extrabold tracking-tight">

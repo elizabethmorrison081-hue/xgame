@@ -18,8 +18,8 @@ function statusOf(reason: string) {
 }
 
 /**
- * Admin > Players > Set a temporary password. Body: { user, password } (8 to 72 characters, as at
- * sign-up). The database checks the admin (role, session age, owner rule, not their own account)
+ * Admin > Players > Reset password. Body: { user, password } (8 to 72 characters, as at sign-up).
+ * The database checks the admin (owner or main admin, session age, owner rule, not their own account)
  * and writes the audit row without the password; then the password is set with the server key and
  * the player is signed out everywhere, so they log in with the new password.
  * Returns { ok: true, signed_out } (signed_out false: sign them out by hand).

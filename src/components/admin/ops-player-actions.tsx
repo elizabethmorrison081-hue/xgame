@@ -264,6 +264,9 @@ export function AccountControls({
         </div>
       </Section>
 
+      {/* With a player's password you can log in as them: the owner and main admins only. */}
+      {!noMoney && <PasswordSection player={p} self={self} disabled={disabled || locked} old={old.has('password')} attempt={attempt} />}
+
       <RoleSection
         player={p}
         self={self}
@@ -287,7 +290,6 @@ export function AccountControls({
         </button>
         {more && (
           <div className="flex flex-col gap-space-md">
-            <PasswordRow player={p} self={self} disabled={disabled || locked} old={old.has('password')} attempt={attempt} />
             <RenameRow player={p} disabled={disabled || locked} old={old.has('rename')} run={run} />
             <TierRow player={p} disabled={disabled || locked} old={old.has('tier')} run={run} />
             <Row title="Release devices" help="Unlock the phones and browsers tied to this account, so another account can use them.">
@@ -321,7 +323,7 @@ const ROLE_CHOICES: { value: RoleChoice; label: string; help: string }[] = [
   {
     value: 'support_admin',
     label: 'Support admin',
-    help: 'Everything in Admin except money: no withdrawals, deposits, payment SMS, crypto or money settings, and no adding to or taking from a wallet.',
+    help: "Everything in Admin except money and passwords: no withdrawals, deposits, payment SMS, crypto or money settings, no adding to or taking from a wallet, and no resetting a player's password.",
   },
   { value: 'main_admin', label: 'Main admin', help: "Everything in Admin, except making, changing or removing admins." },
 ];
@@ -533,20 +535,20 @@ function HoldRow({
 }
 
 /**
- * Sets a new password made in this browser, for a player who forgot theirs: they are logged out
+ * Replaces a player's password with a random one made in this browser: they are logged out
  * everywhere and log in with it. It is shown once, here, for the admin to pass on.
  */
-function PasswordRow({ player: p, self, disabled, old, attempt }: { player: ControlledPlayer; self: boolean; disabled: boolean; old: boolean; attempt: Attempt }) {
+function PasswordSection({ player: p, self, disabled, old, attempt }: { player: ControlledPlayer; self: boolean; disabled: boolean; old: boolean; attempt: Attempt }) {
   const confirm = useConfirm();
   const [shown, setShown] = useState<{ password: string; signedOut: boolean } | null>(null);
 
   const reset = async () => {
     const ok = await confirm({
-      title: `Set a temporary password for ${p.name}?`,
-      body: 'A new password replaces theirs now, and they are logged out on every device. You see it once, to give to them.',
-      confirmLabel: 'Set password',
+      title: `Reset ${p.name}'s password?`,
+      body: 'A new random password replaces theirs now, and they are logged out on every device. You see it once, to give to them.',
+      confirmLabel: 'Reset password',
       danger: true,
-      requireText: 'PASSWORD',
+      requireText: 'RESET',
     });
     if (!ok) return;
     const password = makeTempPassword();
@@ -556,27 +558,25 @@ function PasswordRow({ player: p, self, disabled, old, attempt }: { player: Cont
       () => postJson('/api/admin/password', { user: p.id, password }),
       (r) => {
         signedOut = r?.signed_out !== false;
-        return signedOut ? `New password set. ${p.name} was logged out everywhere.` : 'New password set.';
+        return signedOut ? `Password reset. ${p.name} was logged out everywhere.` : 'Password reset.';
       },
     );
     if (worked) setShown({ password, signedOut });
   };
 
   return (
-    <div className="flex flex-col gap-space-xs">
-      <Row
-        title="Password"
-        help={self ? 'Not for your own account.' : 'For a player who forgot theirs: they are logged out everywhere and log in with the new one.'}
-      >
-        {old ? (
-          <NeedsUpdate />
-        ) : (
-          <button type="button" disabled={disabled || self} onClick={() => void reset()} className={BTN_QUIET}>
-            <Icon name="lock_reset" className="text-[18px]" />
-            Set a temporary password…
-          </button>
-        )}
-      </Row>
+    <Section
+      title="Password"
+      help={self ? 'Not for your own account.' : 'Makes a new random password for someone who forgot theirs. They are logged out everywhere and log in with the new one.'}
+    >
+      {old ? (
+        <NeedsUpdate />
+      ) : (
+        <button type="button" disabled={disabled || self} onClick={() => void reset()} className={`${BTN_QUIET} self-start`}>
+          <Icon name="lock_reset" className="text-[18px]" />
+          Reset password
+        </button>
+      )}
       {shown && (
         <div role="status" className="rounded bg-surface-container-high ring-1 ring-primary/40 p-space-sm flex flex-col gap-space-xs">
           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">{p.name}&apos;s new password</span>
@@ -596,7 +596,7 @@ function PasswordRow({ player: p, self, disabled, old, attempt }: { player: Cont
           </button>
         </div>
       )}
-    </div>
+    </Section>
   );
 }
 

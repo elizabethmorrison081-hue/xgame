@@ -25,6 +25,8 @@ online" below); admins always see the real numbers.
    instead of the name, and paid withdrawals) can be pasted before or after the deploy.
    `20261219120000_plan_income_midnight.sql` (plan income at 12am each day; running plans move to it
    too) goes with the deploy that says so on the Invest screen.
+   `20261220120000_password_reset_admins.sql` (support admins can't reset passwords) goes after
+   `admin_control`, before or after the deploy.
 3. **Add the server key.** Supabase Dashboard → Project Settings → API Keys → Secret keys, and put it in
    `.env.local` as `SUPABASE_SECRET_KEY=...` (see `.env.example`). It stays on the server; sign-up,
    the device check and Bottle Flip need it.
@@ -180,7 +182,7 @@ is written to the activity log.
   and a hold of `payout_change_hold_hours` (24 h by default) after a player changes their payout
   account to a new destination. Players see why they can't withdraw and when they can.
 - **Per-player controls** (Admin > Players): hold withdrawals or play (with a message the player
-  sees), sign out everywhere, set a temporary password (shown once), rename, tier, give a bonus,
+  sees), sign out everywhere, reset the password to a random one (shown once; the owner and main admins only), rename, tier, give a bonus,
   adjust the wallet, clear the payout account, release devices, role and suspension, the player's
   plans and their history in the activity log.
 - **Activity log**: every admin action and every direct edit in the Supabase table/SQL editor
@@ -341,7 +343,7 @@ switch on once `support_contacts` is filled in.
   rules, RLS, the ledger, games and their odds, rewards, referrals, payments, investment plans, the
   simulated crowd, the admin dashboard, the game list, automatic USDT with admin approval, and the
   admin control migration: live signals, switches, holds, sessions, the owner guard, MoMo SMS safety
-  and the activity log (127 checks).
+  and the activity log (128 checks).
 - `npm run test:crypto`: the automatic USDT jobs against the migrations and a simulated chain
   (add `-- --live` to also read TRON and BNB Smart Chain; nothing is sent).
 - `npm run test:money`: amounts in each player's currency (add `-- --live` to read today's rates).

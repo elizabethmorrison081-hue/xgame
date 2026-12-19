@@ -1569,9 +1569,15 @@ await rpc(sup, 'admin_live_bets');
 await rpc(sup, 'admin_update_setting', { p_key: 'announcement', p_value: JSON.stringify(await setting('announcement')) });
 await rpc(sup, 'admin_set_switch', { p_switch: 'signups', p_on: (await setting('signup_status'))?.open !== false });
 await rpc(sup, 'admin_set_player_hold', { p_user: pl.id, p_kind: 'play', p_hold: false });
+// Resetting a password (and so being able to log in as the player): the owner and main admins only.
+await expectError(rpc(sup, 'admin_begin_password_reset', { p_user: pl.id }), 'main_admin_only');
+await expectError(rpc(sup, 'admin_begin_password_reset', { p_user: sup.id }), 'main_admin_only');
+assert.deepEqual(await rpc(admin2, 'admin_begin_password_reset', { p_user: pl.id }), { ok: true });
+await expectError(rpc(admin2, 'admin_begin_password_reset', { p_user: sup.id }), 'owner_only');
+assert.deepEqual(await rpc(admin, 'admin_begin_password_reset', { p_user: sup.id }), { ok: true });
 await rpc(admin, 'admin_update_user', { p_user: sup.id, p_role: 'player' });
 await expectError(rpc(sup, 'admin_system_status'), 'forbidden');
-ok('admin levels: only the owner makes or changes admins; support admins get no money lists, actions or settings');
+ok('admin levels: only the owner makes or changes admins; support admins get no money lists, actions or settings, and reset no passwords');
 
 // Admin sessions expire
 await expectError(rpc(signedIn(admin, 13 * 3600), 'admin_system_status'), 'admin_reauth_required');
@@ -2405,7 +2411,7 @@ await q(`update public.plan_orders set started_at = now(), next_income_at = now(
 // A database this migration was never pasted into has no audit triggers yet.
 await db.exec(`drop trigger audit_change on public.app_settings; drop trigger audit_change_update on public.app_settings;`);
 for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql', '20261108120000_crypto_auto.sql',
-  '20261205120000_admin_control.sql', '20261218120000_activity_feed_numbers.sql', '20261219120000_plan_income_midnight.sql']) {
+  '20261205120000_admin_control.sql', '20261218120000_activity_feed_numbers.sql', '20261219120000_plan_income_midnight.sql', '20261220120000_password_reset_admins.sql']) {
   await db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 }
 assert.equal((await rpc(oldA, 'me')).session_verified, true);
