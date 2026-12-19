@@ -106,6 +106,24 @@
 }
 
 /* Christmas snowfall (src/components/festive/snowfall.tsx): drifts down and fades out. */
+/* The lobby's Live strip: each line slides up into place. */
+@keyframes xg-ticker-in {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.xg-ticker-line {
+  animation: xg-ticker-in 0.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xg-ticker-line {
+    animation: none;
+  }
+}
+
 @keyframes xg-snow {
   0% {
     transform: translate3d(0, 0, 0);

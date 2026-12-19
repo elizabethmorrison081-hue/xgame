@@ -487,10 +487,29 @@ ok('a referral qualifies after a deposit and a round; the bonus pays once per mi
 
 console.log('\nLobby');
 const feed = await rpc(ama, 'activity_feed', { p_limit: 5 });
-assert.ok(feed.length > 0 && feed.every((f) => /^[A-Z][a-z]+( [A-Z]\.)?$/.test(f.name)));
+assert.ok(feed.length > 0 && feed.every((f) => /^\+\d{5}X{6}\d{2}$/.test(f.name)), JSON.stringify(feed.map((f) => f.name)));
 const overview = await rpc(ama, 'games_overview');
 assert.ok(overview.top_win_today && Number(overview.top_win_today.amount) > 0);
-ok('activity feed and games overview come from real rounds with shortened names');
+// Every entry is a real player's, no name or whole number goes out, and no one has more than three.
+const feedAll = await rpc(ama, 'activity_feed', { p_limit: 30 });
+const feedPeople = await q(`select id, phone, full_name, public.mask_phone(phone) as masked from public.profiles`);
+for (const f of feedAll) assert.ok(feedPeople.some((p) => p.masked === f.name), f.name);
+for (const p of feedPeople) assert.ok(![p.phone, p.full_name].some((x) => JSON.stringify(feedAll).includes(x)), 'no name or number');
+for (const m of new Set(feedAll.map((f) => f.name))) {
+  assert.ok(feedAll.filter((f) => f.name === m).length <= 3 * feedPeople.filter((p) => p.masked === m).length, `${m} at most three times`);
+}
+const masks = (await q(`select public.mask_phone('+233541234576') gh, public.mask_phone('+1234567') short`))[0];
+assert.deepEqual(masks, { gh: '+23354XXXXXX76', short: '+1XXXXXX67' });
+// Withdrawals show once they are paid, not before.
+const feedWd = (status) => q(`insert into public.withdrawals (reference, user_id, method, destination, amount, net_amount, status, processed_at)
+  values ('FEED-' || $2, $1, 'mtn', '0541234576', 64, 63, $2, now() + interval '1 minute')`, [ama.id, status]);
+await feedWd('pending');
+assert.ok(!(await rpc(ama, 'activity_feed', { p_limit: 30 })).some((f) => f.kind === 'withdrawal' && Number(f.amount) === 63));
+await feedWd('paid');
+const paidEntry = (await rpc(ama, 'activity_feed', { p_limit: 30 })).find((f) => f.kind === 'withdrawal');
+assert.deepEqual([Number(paidEntry.amount), paidEntry.name], [63, feedPeople.find((p) => p.id === ama.id).masked]);
+await q(`delete from public.withdrawals where reference like 'FEED-%'`);
+ok('the activity feed is real wins and paid withdrawals, by part of the number, three a player at most; games overview too');
 
 const catalog = await rpc(ama, 'games_catalog');
 assert.deepEqual(catalog.map((g) => g.slug), ['aviator', 'red-or-black', 'bottle-flip']);
@@ -2323,7 +2342,7 @@ const playerCan = (fn) => q(`select has_function_privilege('authenticated', p.oi
    join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn]).then((r) => r.every((x) => x.ok));
 for (const fn of ['live_touch', 'live_touch_user', 'live_cleanup', 'acting_admin', 'audit_admin_change', 'session_revoked', 'crypto_open_due',
   'require_player_any', 'game_open', 'momo_sender_trusted', 'setting_valid', 'owner_id', 'end_auth_sessions',
-  'admin_level_of', 'require_money_admin', 'money_setting']) {
+  'admin_level_of', 'require_money_admin', 'money_setting', 'mask_phone']) {
   assert.equal(await playerCan(fn), false, fn);
 }
 for (const fn of ['admin_guard', 'player_guard', 'admin_system_status', 'admin_set_switch', 'admin_audit_log', 'admin_tasks', 'admin_save_task',
@@ -2369,7 +2388,7 @@ await put('crypto_cron', { url: 'http://xgame.example.com', secret: 'b'.repeat(4
 // A database this migration was never pasted into has no audit triggers yet.
 await db.exec(`drop trigger audit_change on public.app_settings; drop trigger audit_change_update on public.app_settings;`);
 for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql', '20261108120000_crypto_auto.sql',
-  '20261205120000_admin_control.sql']) {
+  '20261205120000_admin_control.sql', '20261218120000_activity_feed_numbers.sql']) {
   await db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 }
 assert.equal((await rpc(oldA, 'me')).session_verified, true);

@@ -21,6 +21,8 @@ online" below); admins always see the real numbers.
    except `admin_control`: deploy the app first, then paste it (until then the new admin controls
    say "Needs the latest database update"). Until it is pasted, the MoMo SMS holes it closes stay
    open on the live site, so paste it soon after the deploy.
+   `20261218120000_activity_feed_numbers.sql` (the lobby's Live strip: part of each player's number
+   instead of the name, and paid withdrawals) can be pasted before or after the deploy.
 3. **Add the server key.** Supabase Dashboard → Project Settings → API Keys → Secret keys, and put it in
    `.env.local` as `SUPABASE_SECRET_KEY=...` (see `.env.example`). It stays on the server; sign-up,
    the device check and Bottle Flip need it.
