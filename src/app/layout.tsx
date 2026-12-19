@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import type { CSSProperties } from 'react';
 import { AppProvider } from '@/components/app/app-provider';
 import { MaintenanceGate } from '@/components/app/maintenance-gate';
+import { PageLoader } from '@/components/app/page-loader';
 import './globals.css';
 
 // Plus Jakarta Sans (latin, variable 200–800, SIL Open Font License), bundled so dev and builds
@@ -84,6 +85,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       }
     >
       <body className="bg-surface font-body-md text-on-surface flex flex-col min-h-screen selection:bg-primary selection:text-on-primary">
+        <PageLoader />
         <AppProvider>
           <MaintenanceGate>{children}</MaintenanceGate>
         </AppProvider>

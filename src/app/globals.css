@@ -105,7 +105,23 @@
   }
 }
 
-/* Christmas snowfall (src/components/festive/snowfall.tsx): drifts down and fades out. */
+/* The loading screen on every page (src/components/app/page-loader.tsx): 0.3 s, then gone. */
+@keyframes xg-page-loader {
+  0%,
+  80% {
+    opacity: 1;
+    visibility: visible;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.xg-page-loader {
+  animation: xg-page-loader 0.3s linear forwards;
+}
+
 /* The lobby's Live strip: each line slides up into place. */
 @keyframes xg-ticker-in {
   from {
@@ -124,6 +140,7 @@
   }
 }
 
+/* Christmas snowfall (src/components/festive/snowfall.tsx): drifts down and fades out. */
 @keyframes xg-snow {
   0% {
     transform: translate3d(0, 0, 0);
