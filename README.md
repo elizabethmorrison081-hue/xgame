@@ -23,6 +23,8 @@ online" below); admins always see the real numbers.
    open on the live site, so paste it soon after the deploy.
    `20261218120000_activity_feed_numbers.sql` (the lobby's Live strip: part of each player's number
    instead of the name, and paid withdrawals) can be pasted before or after the deploy.
+   `20261219120000_plan_income_midnight.sql` (plan income at 12am each day; running plans move to it
+   too) goes with the deploy that says so on the Invest screen.
 3. **Add the server key.** Supabase Dashboard → Project Settings → API Keys → Secret keys, and put it in
    `.env.local` as `SUPABASE_SECRET_KEY=...` (see `.env.example`). It stays on the server; sign-up,
    the device check and Bottle Flip need it.
@@ -153,7 +155,8 @@ live in the app via Supabase Realtime.
 - **Invest** (as in Kinetic): the admin creates plans in Admin > Investment plans: a price, a daily
   income and a number of days (total return = daily income × days), a tier (Primary, Intermediate,
   Advanced: the tabs players see), an icon, an optional badge and a limit per player. Players pay the
-  price from their balance and get the daily income every 24 hours after buying, for the plan's days
+  price from their balance and get the daily income at 12am each day (midnight in
+  `platform_timezone`, Ghana time), from the first midnight after buying, for the plan's days
   (a scheduled job with pg_cron every minute, or when the player next opens Invest). Editing a plan
   changes it for new buyers only. The old staking pools take no new stakes.
 

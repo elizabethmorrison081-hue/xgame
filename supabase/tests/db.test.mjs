@@ -947,17 +947,29 @@ plans = await rpc(odds, 'plans_state');
 assert.equal(plans.active.length, 2);
 assert.equal(plans.plans[0].owned, 2);
 assert.deepEqual([plans.totals.invested, plans.totals.daily_income, plans.totals.to_come].map(Number), [1000, 50, 1500]);
-assert.ok(plans.totals.next_income_at - plans.server_time > 86_000_000);
+// The first income is at the next midnight in Ghana (UTC).
+assert.equal(plans.totals.next_income_at, Math.floor(plans.server_time / 86_400_000) * 86_400_000 + 86_400_000);
+const nextIncome = async (at, paid) => (await q(`select public.plan_next_income($1, $2) as t`, [at, paid]))[0].t.toISOString();
+assert.equal(await nextIncome('2026-12-18T23:59:00Z', 0), '2026-12-19T00:00:00.000Z');
+assert.equal(await nextIncome('2026-12-18T00:00:00Z', 0), '2026-12-19T00:00:00.000Z');
+assert.equal(await nextIncome('2026-12-18T15:00:00Z', 4), '2026-12-23T00:00:00.000Z');
+await q(`update public.app_settings set value = '"Africa/Lagos"' where key = 'platform_timezone'`);
+assert.equal(await nextIncome('2026-12-18T23:30:00Z', 0), '2026-12-19T23:00:00.000Z', 'midnight where the platform is');
+await q(`update public.app_settings set value = '"Africa/Accra"' where key = 'platform_timezone'`);
 ok('buying takes the price from the wallet; closed, hidden and sold-out plans, an empty wallet and an unchecked device are refused');
 
-// A day later: the first daily income.
-await db.query(`update public.plan_orders set started_at = started_at - interval '1 day 1 minute',
-  next_income_at = next_income_at - interval '1 day 1 minute' where id = $1`, [order.order_id]);
+// Bought a minute before midnight: the first daily income is paid at midnight, not a day later.
+const lastNight = `date_trunc('day', now() at time zone 'UTC') at time zone 'UTC' - interval '1 minute'`;
+assert.equal(await rpc(SERVICE, 'plan_settle_due'), 0, 'nothing is paid before midnight');
+await db.query(`update public.plan_orders set started_at = ${lastNight}, next_income_at = public.plan_next_income(${lastNight}, 0)
+  where id = $1`, [order.order_id]);
 before = Number((await rpc(odds, 'me')).balance);
 plans = await rpc(odds, 'plans_state');
 assert.equal(Number(plans.balance), cents(before + 25));
 const firstDay = plans.active.find((o) => o.id === order.order_id);
 assert.deepEqual([firstDay.days_paid, Number(firstDay.earned)], [1, 25]);
+assert.equal(firstDay.next_income_at, Math.floor(plans.server_time / 86_400_000) * 86_400_000 + 86_400_000);
+assert.equal(await rpc(SERVICE, 'plan_settle_due'), 0, 'once a day');
 // Four days nobody opened the app: the scheduled job pays them at once.
 await db.query(`update public.plan_orders set started_at = started_at - interval '4 days',
   next_income_at = next_income_at - interval '4 days' where id = $1`, [order.order_id]);
@@ -974,7 +986,7 @@ assert.equal(await rpc(SERVICE, 'plan_settle_due'), 0);
 const [{ income }] = await q(`select sum(amount)::float as income from public.wallet_transactions
   where user_id = $1 and kind = 'yield' and reference = $2`, [odds.id, `plan:${order.order_id.slice(0, 8)}`]);
 assert.equal(income, 750);
-ok('income is paid every 24 hours, catching up on missed days; after 30 days the plan has paid 750 GHS and stops');
+ok('income is paid at 12am each day, catching up on missed days; after 30 days the plan has paid 750 GHS and stops');
 
 const goldStats = (await rpc(admin, 'admin_plans')).find((p) => p.id === gold.id);
 assert.deepEqual([goldStats.sold, goldStats.active, goldStats.buyers].map(Number), [2, 1, 1]);
@@ -2341,7 +2353,7 @@ assert.deepEqual(anonCan, ['get_public_settings', 'is_admin']);
 const playerCan = (fn) => q(`select has_function_privilege('authenticated', p.oid, 'execute') as ok from pg_proc p
    join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn]).then((r) => r.every((x) => x.ok));
 for (const fn of ['live_touch', 'live_touch_user', 'live_cleanup', 'acting_admin', 'audit_admin_change', 'session_revoked', 'crypto_open_due',
-  'require_player_any', 'game_open', 'momo_sender_trusted', 'setting_valid', 'owner_id', 'end_auth_sessions',
+  'require_player_any', 'game_open', 'momo_sender_trusted', 'setting_valid', 'owner_id', 'plan_next_income', 'end_auth_sessions',
   'admin_level_of', 'require_money_admin', 'money_setting', 'mask_phone']) {
   assert.equal(await playerCan(fn), false, fn);
 }
@@ -2385,10 +2397,15 @@ await q(`insert into public.momo_sms (sender, body, status, amount) values ('+23
   ('unknown', 'no sender 1', 'unmatched', 50), ('unknown', 'paid 3', 'matched', null)`);
 // A scheduler address saved before https was required.
 await put('crypto_cron', { url: 'http://xgame.example.com', secret: 'b'.repeat(40) });
+// Two plans running under the old 24-hour rule: one bought last night, one just now.
+const oldRule = (await q(`select id from public.plan_orders where user_id = $1 and status = 'active'`, [odds.id]))[0].id;
+await q(`update public.plan_orders set started_at = ${lastNight}, days_paid = 0, earned = 0, next_income_at = ${lastNight} + interval '1 day' where id = $1`, [oldRule]);
+const today = (await q(`select id from public.plan_orders where user_id = $1 and status = 'active'`, [investor.id]))[0].id;
+await q(`update public.plan_orders set started_at = now(), next_income_at = now() + interval '1 day' where id = $1`, [today]);
 // A database this migration was never pasted into has no audit triggers yet.
 await db.exec(`drop trigger audit_change on public.app_settings; drop trigger audit_change_update on public.app_settings;`);
 for (const file of ['20261103180000_payments_admin.sql', '20261104120000_house_edge.sql', '20261107120000_plans_crowds_odds.sql', '20261108120000_crypto_auto.sql',
-  '20261205120000_admin_control.sql', '20261218120000_activity_feed_numbers.sql']) {
+  '20261205120000_admin_control.sql', '20261218120000_activity_feed_numbers.sql', '20261219120000_plan_income_midnight.sql']) {
   await db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 }
 assert.equal((await rpc(oldA, 'me')).session_verified, true);
@@ -2401,6 +2418,11 @@ assert.deepEqual([Number((await rpc(odds, 'rb_state')).rate), (await rpc(admin, 
 assert.equal((await rpc(admin, 'players_now', {})).real, true);
 assert.deepEqual([(await rpc(usdtPlayer, 'withdraw_state')).crypto.payout_hour, Number((await rpc(admin, 'admin_crypto_overview')).networks.TRC20.unswept)], [0, 0]);
 ok('so do the later ones: game settings, plans, the crowd and USDT all survive');
+await rpc(SERVICE, 'plan_settle_due');
+const moved = await q(`select id, days_paid, next_income_at = date_trunc('day', now() at time zone 'UTC') at time zone 'UTC' + interval '1 day' as midnight
+  from public.plan_orders where id = any($1::uuid[])`, [[oldRule, today]]);
+assert.deepEqual([oldRule, today].map((id) => moved.find((o) => o.id === id)).map((o) => [o.days_paid, o.midnight]), [[1, true], [0, true]]);
+ok('plans already running move to midnight: last night\'s purchase is paid today\'s income at once, today\'s waits for 12am');
 assert.deepEqual(await setting('momo_deposit_accounts'), [
   { network: 'mtn', number: '0240000000', name: 'XGAME', enabled: true },
   { network: 'telecel', number: '0200000000', name: 'XGAME', enabled: false },

@@ -36,7 +36,7 @@ export function BuySheet({ plan, onClose, onBought }: BuySheetProps) {
     try {
       const result = await rpc<{ balance: number }>('plan_buy', { p_plan: plan.id });
       setBalance(num(result.balance));
-      onBought(`${plan.name} bought. First income in 24 hours.`);
+      onBought(`${plan.name} bought. First income at 12am (Ghana time).`);
     } catch (err) {
       setError(friendlyMessage(err));
     } finally {
@@ -87,8 +87,8 @@ export function BuySheet({ plan, onClose, onBought }: BuySheetProps) {
         </dl>
 
         <p className="-mt-space-xs font-body-sm text-body-sm text-on-surface-variant">
-          The price is paid from your balance now. You get {money.format(plan.daily_income)} every 24 hours for {plan.days}{' '}
-          {plan.days === 1 ? 'day' : 'days'}, {money.format(plan.total_return)} in all, straight into your wallet.
+          The price is paid from your balance now. You get {money.format(plan.daily_income)} every day at 12am (Ghana time)
+          for {plan.days} {plan.days === 1 ? 'day' : 'days'}, {money.format(plan.total_return)} in all, straight into your wallet.
         </p>
 
         {error && (

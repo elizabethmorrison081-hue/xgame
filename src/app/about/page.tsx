@@ -25,7 +25,7 @@ const FEATURES: { title: string; body: string; icon: IconName; tone: string; hre
   },
   {
     title: 'Invest',
-    body: 'Buy an investment plan and get its daily income in your wallet every 24 hours for the whole cycle.',
+    body: 'Buy an investment plan and get its daily income in your wallet at 12am each day for the whole cycle.',
     icon: 'trending_up',
     tone: 'text-secondary',
     href: '/invest',

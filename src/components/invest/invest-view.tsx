@@ -24,7 +24,7 @@ async function fetchPlans() {
 
 /**
  * Investment plans, as in Kinetic: each plan has a price, a daily income and a cycle in days.
- * The player pays the price from their balance and gets the daily income every 24 hours for
+ * The player pays the price from their balance and gets the daily income at 12am each day for
  * the whole cycle (total return = daily income x days).
  */
 export function InvestView() {
@@ -150,7 +150,7 @@ function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockO
             <ol className="grid grid-cols-3 gap-space-xs text-center font-body-sm text-[11px] leading-snug text-on-surface-variant">
               <Step n={1} text="Pick a plan" />
               <Step n={2} text="Pay from your balance" />
-              <Step n={3} text="Income lands every 24 hours" />
+              <Step n={3} text="Income lands at 12am daily" />
             </ol>
           </div>
         )}
@@ -199,8 +199,8 @@ function PlansScreen({ state, clockOffset, reload }: { state: PlansState; clockO
       {tab === 'history' && <PlanHistory orders={completed} />}
 
       <p className="font-body-sm text-body-sm text-on-surface-variant/70 text-center">
-        A plan pays its daily income into your wallet every 24 hours after you buy it, for its whole cycle. The price is
-        part of the total return, not paid back separately.
+        A plan pays its daily income into your wallet at 12am (Ghana time) each day, starting the first midnight after you
+        buy it, for its whole cycle. The price is part of the total return, not paid back separately.
       </p>
 
       {buying && (

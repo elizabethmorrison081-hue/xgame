@@ -149,8 +149,8 @@ export function PlansPanel() {
           </button>
         </div>
         <p className="font-body-sm text-[12px] leading-snug text-on-surface-variant">
-          Players pay the price once and get the daily income every 24 hours for the plan&apos;s days. Changing a plan only
-          changes it for new buyers; plans already bought keep their terms.
+          Players pay the price once and get the daily income at 12am (Ghana time) each day for the plan&apos;s days, starting the
+          first midnight after buying. Changing a plan only changes it for new buyers; plans already bought keep their terms.
         </p>
       </Card>
 

@@ -214,7 +214,7 @@ function Forms({ api }: { api: SettingsApi }) {
 
       <FaqCard form={faq} />
 
-      <SettingCard form={zone} icon="public" title="Time zone" help="The platform’s clock: withdrawal hours, daily check-ins, daily limits and “today” follow it.">
+      <SettingCard form={zone} icon="public" title="Time zone" help="The platform’s clock: withdrawal hours, daily check-ins, daily limits, the 12am plan income and “today” follow it.">
         <Field label="Time zone" hint="A name like Africa/Accra.">
           <input
             type="text"
